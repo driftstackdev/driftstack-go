@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// V-307 — WebhooksResource.ReplayDelivery test.
+// WebhooksResource.ReplayDelivery test.
 func TestWebhooks_ReplayDelivery(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -141,7 +141,7 @@ func TestWebhooks_IterateDeliveries_StopsEarly(t *testing.T) {
 	}
 }
 
-// V-463 — WebhooksResource.SendTest test.
+// WebhooksResource.SendTest test.
 func TestWebhooks_SendTest(t *testing.T) {
 	t.Parallel()
 	_, client := newServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -164,7 +164,7 @@ func TestWebhooks_SendTest(t *testing.T) {
 	}
 }
 
-// V-464 — WebhooksResource.Update partial-update test.
+// WebhooksResource.Update partial-update test.
 func TestWebhooks_Update(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -203,7 +203,7 @@ func TestWebhooks_Update(t *testing.T) {
 	}
 }
 
-// RotateSecret shipped with NO test in ANY of the three SDKs (V-1978). It is the
+// RotateSecret shipped with NO test in ANY of the three SDKs. It is the
 // one operation here that mints a credential, and its response is the ONLY time
 // the plaintext secret is returned — a client that dropped a field would lose a
 // secret the server will not show again.

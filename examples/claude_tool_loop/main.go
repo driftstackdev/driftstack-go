@@ -29,6 +29,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	driftstack "github.com/driftstackdev/driftstack-go"
@@ -103,6 +104,15 @@ func newKey() string {
 	return hex.EncodeToString(b)
 }
 
+// baseURL is the Driftstack API to call: DRIFTSTACK_BASE_URL when set (a self-hosted or local
+// deployment), production otherwise. The SDK client and the page-state request both use it.
+func baseURL() string {
+	if base := os.Getenv("DRIFTSTACK_BASE_URL"); base != "" {
+		return strings.TrimRight(base, "/")
+	}
+	return driftstack.DefaultBaseURL
+}
+
 func main() { os.Exit(run()) }
 
 func run() int {
@@ -121,7 +131,7 @@ func run() int {
 	}
 
 	ctx := context.Background()
-	client := driftstack.New(apiKey)
+	client := driftstack.New(apiKey, driftstack.WithBaseURL(baseURL()))
 	defer client.Close()
 
 	session, err := createSession(ctx, client, proxyID)
@@ -260,7 +270,7 @@ func runTool(ctx context.Context, client *driftstack.Client, apiKey, sessionID, 
 		return string(out), err
 	case "read_page_state":
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-			"https://api.driftstack.dev/v1/agent-sessions/"+url.PathEscape(sessionID)+"/page-state", nil)
+			baseURL()+"/v1/agent-sessions/"+url.PathEscape(sessionID)+"/page-state", nil)
 		if err != nil {
 			return "", err
 		}

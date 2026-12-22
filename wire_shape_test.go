@@ -1,6 +1,6 @@
 package driftstack
 
-// V-436 — wire-shape regression tests. These tests deserialize
+// Wire-shape regression tests. These tests deserialize
 // hand-crafted JSON that mirrors the actual server response shapes
 // (per `apps/server/src/routes/*` `publicX()` serializers) into Go
 // SDK types. They catch regressions in the SDK struct definitions
@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-// V-426 — Profile shape per server's CreateProfileResponseSchema
+// Profile shape per server's CreateProfileResponseSchema
 // (= ProfileSchema): { id, name, archetype, description?,
 // last_used_at?, created_at, updated_at }.
 func TestWireShape_Profile_RealServerShape(t *testing.T) {
@@ -43,7 +43,7 @@ func TestWireShape_Profile_RealServerShape(t *testing.T) {
 		t.Errorf("ID=%q", got.ID)
 	}
 	if got.Archetype != "iphone16pro_ios18_7_safari26_4" {
-		t.Errorf("Archetype=%q (expected to populate; was the V-426 missing field)", got.Archetype)
+		t.Errorf("Archetype=%q (expected to populate; this field was once missing)", got.Archetype)
 	}
 	if got.Description == nil || *got.Description != "EU shopping flow" {
 		t.Errorf("Description=%v", got.Description)
@@ -51,7 +51,7 @@ func TestWireShape_Profile_RealServerShape(t *testing.T) {
 	if got.LastUsedAt == nil {
 		t.Errorf("LastUsedAt should be populated")
 	}
-	// doc-150 item 5 — size_bytes is *int64 (sealed stores can exceed 2^31).
+	// size_bytes is *int64 (sealed stores can exceed 2^31).
 	if got.SizeBytes == nil || *got.SizeBytes != 9000000000 {
 		t.Errorf("SizeBytes=%v (expected 9000000000)", got.SizeBytes)
 	}
@@ -64,8 +64,8 @@ func TestWireShape_Profile_RealServerShape(t *testing.T) {
 	}
 }
 
-// V-427 — WebhookEndpoint includes V-185 delivery_counts +
-// V-359 prev_secret_prefix + rotation_grace_expires_at.
+// WebhookEndpoint includes delivery_counts +
+// prev_secret_prefix + rotation_grace_expires_at.
 func TestWireShape_WebhookEndpoint_RotationGraceState(t *testing.T) {
 	t.Parallel()
 	graceUntil := time.Now().Add(24 * time.Hour).UTC().Truncate(time.Second)
@@ -90,7 +90,7 @@ func TestWireShape_WebhookEndpoint_RotationGraceState(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.PrevSecretPrefix == nil || *got.PrevSecretPrefix != "whsec_old11122" {
-		t.Errorf("PrevSecretPrefix=%v (V-359 grace state field)", got.PrevSecretPrefix)
+		t.Errorf("PrevSecretPrefix=%v (grace state field)", got.PrevSecretPrefix)
 	}
 	if got.RotationGraceExpiresAt == nil {
 		t.Errorf("RotationGraceExpiresAt should be populated")
@@ -100,7 +100,7 @@ func TestWireShape_WebhookEndpoint_RotationGraceState(t *testing.T) {
 	}
 }
 
-// V-433 — SessionPurpose enum constants must match server values.
+// SessionPurpose enum constants must match server values.
 // Sanity check against the canonical set.
 func TestWireShape_SessionPurpose_CanonicalValues(t *testing.T) {
 	t.Parallel()
@@ -117,7 +117,7 @@ func TestWireShape_SessionPurpose_CanonicalValues(t *testing.T) {
 	}
 }
 
-// 2026-10-03 — proxy_id on a session is three things on the wire: a proxy id,
+// Proxy_id on a session is three things on the wire: a proxy id,
 // null (started without a saved proxy), or an absent key (not reported). A
 // *string alone reads the last two as nil, so ProxyIDReported carries the
 // difference, for a Session decoded alone and inside a list page.

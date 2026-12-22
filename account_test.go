@@ -12,7 +12,7 @@ func TestAccount_Me(t *testing.T) {
 	t.Parallel()
 	body := map[string]any{
 		"id":                             "acc_00000000-0000-4000-8000-000000000001",
-		"email":                          "alice@driftstack.local",
+		"email":                          "alice@example.com",
 		"name":                           "Alice",
 		"tier":                           "api_builder",
 		"status":                         "active",
@@ -71,7 +71,7 @@ func TestAccount_Me(t *testing.T) {
 	if got.ProfileCap == nil || *got.ProfileCap != 50 {
 		t.Errorf("profile_cap=%v", got.ProfileCap)
 	}
-	// 2026-10-08 — restores from the Trash used in the rolling 30 days, and
+	// Restores from the Trash used in the rolling 30 days, and
 	// the number the plan allows.
 	if got.ProfileTrashCount != 2 || got.ProfileRestoresUsed != 1 || got.ProfileRestoresLimit != 10 {
 		t.Errorf("trash=%d restores used=%d limit=%d", got.ProfileTrashCount, got.ProfileRestoresUsed, got.ProfileRestoresLimit)
@@ -143,7 +143,7 @@ func TestAccount_Me_NullableFields(t *testing.T) {
 	}
 }
 
-// The six AccountResource methods Go's tests did not reach (V-1985). The TS SDK
+// The six AccountResource methods Go's tests did not reach. The TS SDK
 // pins all of them; Go pinned Me, the four BYOK calls and the bulk web-session
 // revoke, leaving the profile, avatar, session-listing and rate-limit surface
 // unasserted.

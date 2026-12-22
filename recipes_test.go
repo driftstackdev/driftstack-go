@@ -133,7 +133,7 @@ func TestRecipes_Suggest_URLEncodesTheSessionID(t *testing.T) {
 
 // Pagination. List and Iterate had no arms at all: the tests above cover Create
 // and Suggest only, so nothing asserted that a caller's Limit or Cursor ever
-// reached the wire. The TS SDK carried the identical gap (V-1974), and the
+// reached the wire. The TS SDK carried the identical gap, and the
 // cross-SDK pagination contract is exactly the kind that drifts silently when
 // only one language pins it.
 func TestRecipes_List_ForwardsPaginationOnlyWhenSet(t *testing.T) {

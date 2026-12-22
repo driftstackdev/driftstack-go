@@ -68,7 +68,7 @@ func TestProfiles_List(t *testing.T) {
 	}
 }
 
-// 2026-10-08 — a profile in the Trash carries purges_at (the earliest time
+// A profile in the Trash carries purges_at (the earliest time
 // it is permanently deleted, at least 7 days after the delete; removal
 // follows at the next daily clean-up); a live one carries null, and a
 // server older than the field sends no key. Both read as nil.
@@ -104,7 +104,7 @@ func TestProfiles_ListTrash_PurgesAt(t *testing.T) {
 	}
 }
 
-// 2026-10-08 — ListProfilesQuery.Status sends ?status=: ProfileListTrashed
+// ListProfilesQuery.Status sends ?status=: ProfileListTrashed
 // lists the trash, ProfileListActive the live profiles, and the zero value
 // sends no status at all (the live profiles, unchanged).
 func TestProfiles_List_Status(t *testing.T) {
@@ -261,7 +261,7 @@ func TestProfiles_Delete_Idempotent(t *testing.T) {
 	}
 }
 
-// 2026-10-05 — Delete with &DeleteProfileOptions{Permanent: true} sends
+// Delete with &DeleteProfileOptions{Permanent: true} sends
 // ?permanent=true; a plain Delete (and Permanent: false, and a nil option)
 // sends no query, so it keeps moving the profile to the trash.
 func TestProfiles_Delete_Permanent(t *testing.T) {
@@ -298,7 +298,7 @@ func TestProfiles_Delete_Permanent(t *testing.T) {
 	}
 }
 
-// B-1171 — Restore with &RestoreProfileOptions{ConfirmCopy: true} sends the
+// Restore with &RestoreProfileOptions{ConfirmCopy: true} sends the
 // body {"confirm_copy":true}; a plain Restore (and ConfirmCopy: false, and a
 // nil option) sends no body, so the wire is unchanged for existing callers.
 func TestProfiles_Restore_ConfirmCopy(t *testing.T) {
@@ -419,7 +419,7 @@ func TestProfiles_Trim_Unavailable(t *testing.T) {
 		w.Header().Set("content-type", "application/json")
 		_ = json.NewEncoder(w).Encode(TrimProfileResponse{
 			Status: "unavailable",
-			Reason: "no fleet node is connected",
+			Reason: "no device is connected",
 		})
 	})
 	got, err := client.Profiles.Trim(context.Background(), "prof_src")
@@ -429,7 +429,7 @@ func TestProfiles_Trim_Unavailable(t *testing.T) {
 	if got.Status != "unavailable" {
 		t.Errorf("status=%q", got.Status)
 	}
-	if got.Reason != "no fleet node is connected" {
+	if got.Reason != "no device is connected" {
 		t.Errorf("reason=%q", got.Reason)
 	}
 	if got.SizeBytes != 0 || got.BytesReclaimed != 0 {

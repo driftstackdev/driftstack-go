@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -257,10 +258,11 @@ type rawBody struct {
 // do executes a request with retry. Returns nil on success (with out
 // populated when non-nil) or a typed Driftstack error.
 //
-// Retry SAFETY gate: only idempotent methods (or a POST/PATCH carrying an
-// Idempotency-Key) are auto-retried. A keyless create is sent exactly once
-// — a transient 5xx / network blip might already have been applied
-// server-side, so retrying it could double-submit.
+// Retry SAFETY gate (isRetrySafe has the full rule): idempotent methods are
+// auto-retried; a PATCH never is; a POST is, only on keyedPostRetryPaths and
+// only with exactly one usable Idempotency-Key. Any other POST, keyed or not,
+// is sent exactly once — a transient 5xx / network blip might already have
+// been applied server-side, so retrying it could double-submit.
 func (c *Client) do(ctx context.Context, opts requestOptions) error {
 	// Apply the SDK's per-request transport timeout via a context deadline so a
 	// long-running op (body timeout_ms / timeout_seconds) can auto-raise it,
@@ -274,7 +276,7 @@ func (c *Client) do(ctx context.Context, opts requestOptions) error {
 			defer cancel()
 		}
 	}
-	if !isRetrySafe(opts.method, opts.headers) {
+	if !isRetrySafe(opts.method, opts.path, opts.headers) {
 		return c.doOnce(ctx, opts)
 	}
 	return withRetry(ctx, c.retry, func() error {
@@ -324,25 +326,68 @@ func (c *Client) resolveTimeout(opts requestOptions) time.Duration {
 	return c.timeout
 }
 
-// isRetrySafe reports whether a request may be transparently retried.
-// True for methods that are idempotent by RFC 7231 semantics, or for any
-// method carrying an Idempotency-Key header (case-insensitive) — the
-// server replays the original response on that key, so a retry can't
-// double-submit.
-func isRetrySafe(method string, headers map[string]string) bool {
+// keyedPostRetryPaths are the only POST routes the SDK ever re-sends: each
+// one's server handler stores the Idempotency-Key under a unique index, so a
+// repeat never does the work twice (agent session create and reopen, proxy
+// create, profile create). The same list as the TypeScript and Python SDKs.
+var keyedPostRetryPaths = []*regexp.Regexp{
+	regexp.MustCompile(`^/v1/agent-sessions$`),
+	regexp.MustCompile(`^/v1/agent-sessions/[^/.][^/]*/reopen$`),
+	regexp.MustCompile(`^/v1/account/me/proxies$`),
+	regexp.MustCompile(`^/v1/profiles$`),
+}
+
+// secretsPath matches a path with a `secrets` segment anywhere: never re-sent.
+var secretsPath = regexp.MustCompile(`(?i)(^|/)secrets(/|$)`)
+
+// usableIdempotencyKey matches a key the server accepts once trimmed: 1-255
+// printable ASCII characters with no whitespace.
+var usableIdempotencyKey = regexp.MustCompile(`^[\x21-\x7e]{1,255}$`)
+
+// isRetrySafe reports whether a request may be transparently retried. The
+// same gate as the TypeScript and Python SDKs:
+//   - a path with a `secrets` segment: never;
+//   - a method idempotent by RFC 7231 semantics: yes;
+//   - PATCH: never (a patch body may be relative, so a repeat can apply it
+//     twice);
+//   - POST: only on keyedPostRetryPaths, and only with exactly one usable
+//     Idempotency-Key header. Any other keyed POST may do its work twice when
+//     repeated (the server keeps no key for it, or does not dedupe a
+//     concurrent repeat), so it is sent once.
+func isRetrySafe(method, path string, headers map[string]string) bool {
+	clean, _, _ := strings.Cut(path, "?")
+	if secretsPath.MatchString(clean) {
+		return false
+	}
 	switch strings.ToUpper(method) {
 	case http.MethodGet, http.MethodHead, http.MethodPut, http.MethodDelete,
 		http.MethodOptions, http.MethodTrace:
 		return true
+	}
+	if !strings.EqualFold(method, http.MethodPost) {
+		return false
 	}
 	// The VALUE check is load-bearing, not defensive tidying. The server treats
 	// an empty or whitespace-only Idempotency-Key as ABSENT — it stores no dedup
 	// record and replays nothing. A header present with a blank value is the
 	// worst case: no server-side protection, yet it used to switch retries on,
 	// so an unset variable reaching the map as "" turned a single POST into an
-	// auto-retried one that could mint duplicates.
+	// auto-retried one that could mint duplicates. Two spellings of the header
+	// are ambiguous: no key.
+	keys, key := 0, ""
 	for k, v := range headers {
-		if strings.EqualFold(k, "Idempotency-Key") && strings.TrimSpace(v) != "" {
+		if strings.EqualFold(k, "Idempotency-Key") {
+			keys++
+			if strings.TrimSpace(v) != "" {
+				key = strings.TrimSpace(v)
+			}
+		}
+	}
+	if keys != 1 || !usableIdempotencyKey.MatchString(key) {
+		return false
+	}
+	for _, route := range keyedPostRetryPaths {
+		if route.MatchString(clean) {
 			return true
 		}
 	}

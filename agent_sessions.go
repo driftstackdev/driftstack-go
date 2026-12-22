@@ -3,6 +3,8 @@ package driftstack
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"math/rand"
 	"net/url"
 	"strconv"
 	"time"
@@ -24,7 +26,8 @@ type AgentSessionsResource struct {
 // POST /v1/agent-sessions/:id/livekit-token endpoint (LivekitToken). Use
 // with the official livekit-server-sdk-go consumer side.
 //
-// Token TTL is 24h; the token expires at ExpiresAt. Room name is always
+// A token starts a connection only until ExpiresAt (10 minutes after it
+// was minted); a joined connection keeps running. Room name is always
 // the agent_session id.
 type LiveKitInfo struct {
 	WSURL               string `json:"ws_url"`
@@ -273,7 +276,7 @@ type AgentSession struct {
 	// what a caller needs to decide whether to surface the failure to a human or
 	// simply try again — none of which was reachable from Go before.
 	ErrorEvent *AgentSessionErrorEvent `json:"error_event,omitempty"`
-	// Humanize (B-3589) — only on the create answer, and only where the
+	// Humanize — only on the create answer, and only where the
 	// deployment offers human-like timing and the create asked for it. Nil on
 	// every other answer and from older servers.
 	Humanize *AgentSessionHumanize `json:"humanize,omitempty"`
@@ -310,7 +313,7 @@ type AgentSessionCapabilityReport struct {
 	// connection Driftstack provided then stopped. Every agent session now runs
 	// through one of your proxies.
 	EgressState *string `json:"egress_state"`
-	// "socks5" | "openvpn" | "wireguard".
+	// "socks5" | "http" | "openvpn" | "wireguard" | "vless".
 	ProxyKind         string `json:"proxy_kind"`
 	ProxyUDPSupported bool   `json:"proxy_udp_supported"`
 	// "h2-only" | "h2-and-h3".
@@ -1538,6 +1541,39 @@ type TranscriptOptions struct {
 	// uses AgentMessageStreamTimeout (50 minutes), the same as Message. It is
 	// not an idle timeout. An earlier caller context wins.
 	Timeout time.Duration
+	// DisableShutdownReconnect turns off carrying on across a server
+	// hand-over. By default, while the service deploys and closes the stream
+	// with transcript.error code "shutdown", Transcript waits 1 to 10 seconds,
+	// reconnects from the last Index it handed to fn, and the caller sees no
+	// break. A reconnect answered 429 waits its RetryAfterSeconds and tries
+	// again. It gives up after TranscriptHandoffMaxReconnects reconnects in a
+	// row with no entry between them, and never waits past Timeout. Set this
+	// to get the *TransportError for "shutdown" as for any other code.
+	DisableShutdownReconnect bool
+}
+
+// TranscriptHandoffMaxReconnects is how many hand-overs in a row Transcript
+// reconnects past before it gives up; the count starts again whenever an entry
+// arrives.
+const TranscriptHandoffMaxReconnects = 5
+
+const (
+	transcriptHandoffWaitMin    = time.Second
+	transcriptHandoffWaitSpread = 9 * time.Second
+)
+
+// transcriptHandoffWait is the wait before a reconnect: the spread the server
+// asks of its own clients, so a deploy does not bring every reader back in the
+// same second. A variable so a test can run without waiting.
+var transcriptHandoffWait = func(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // Transcript reads a session's conversation, then follows it live. fn is
@@ -1572,6 +1608,55 @@ type TranscriptOptions struct {
 // 10 transcript streams open at once, and at most 4 may be sending a rolled-off
 // history at the same moment (16 per server); wait RetryAfterSeconds and call again.
 func (r *AgentSessionsResource) Transcript(ctx context.Context, agentSessionID string, opts *TranscriptOptions, fn func(AgentTranscriptEvent) (bool, error)) error {
+	timeout := AgentMessageStreamTimeout
+	var last *int
+	reconnect := true
+	if opts != nil {
+		if opts.Timeout > 0 {
+			timeout = opts.Timeout
+		}
+		last = opts.LastEventID
+		reconnect = !opts.DisableShutdownReconnect
+	}
+	deadline := time.Now().Add(timeout)
+	reconnects := 0
+	for {
+		handedOver := false
+		err := r.transcriptOnce(ctx, agentSessionID, last, time.Until(deadline), &handedOver,
+			func(e AgentTranscriptEvent) (bool, error) {
+				index := e.Index
+				last = &index
+				reconnects = 0
+				return fn(e)
+			})
+		// A reconnect after a hand-over (never the caller's own first call) may
+		// be told to wait (429): it waits as told, within the same budget and
+		// deadline.
+		var told *RateLimitError
+		reopenTold := reconnects > 0 && !handedOver && errors.As(err, &told)
+		if err == nil || !(handedOver || reopenTold) || !reconnect || reconnects >= TranscriptHandoffMaxReconnects {
+			return err
+		}
+		wait := transcriptHandoffWaitMin + time.Duration(rand.Int63n(int64(transcriptHandoffWaitSpread)))
+		if reopenTold {
+			wait = time.Second
+			if told.RetryAfterSeconds > 1 {
+				wait = time.Duration(told.RetryAfterSeconds) * time.Second
+			}
+		}
+		if time.Now().Add(wait).After(deadline) {
+			return err
+		}
+		reconnects++
+		if werr := transcriptHandoffWait(ctx, wait); werr != nil {
+			return werr
+		}
+	}
+}
+
+// transcriptOnce is one connection of Transcript. handedOver is set when the
+// server closed it with transcript.error code "shutdown".
+func (r *AgentSessionsResource) transcriptOnce(ctx context.Context, agentSessionID string, lastEventID *int, timeout time.Duration, handedOver *bool, fn func(AgentTranscriptEvent) (bool, error)) error {
 	req := requestOptions{
 		method:        "GET",
 		path:          "/v1/agent-sessions/" + url.PathEscape(agentSessionID) + "/transcript",
@@ -1583,6 +1668,7 @@ func (r *AgentSessionsResource) Transcript(ctx context.Context, agentSessionID s
 			// one exception is transcript.error: the server closes the stream
 			// right after it, so it ends the call with a *TransportError.
 			if name == "transcript.error" {
+				*handedOver = transcriptErrorCode(data) == "shutdown"
 				return false, transcriptClosedByServer(data)
 			}
 			if name != "transcript.entry" {
@@ -1598,15 +1684,23 @@ func (r *AgentSessionsResource) Transcript(ctx context.Context, agentSessionID s
 			return fn(AgentTranscriptEvent{Index: *event.Index, Entry: *event.Entry})
 		},
 	}
-	if opts != nil {
-		if opts.Timeout > 0 {
-			req.streamTimeout = opts.Timeout
-		}
-		if opts.LastEventID != nil {
-			req.headers = map[string]string{"Last-Event-ID": strconv.Itoa(*opts.LastEventID)}
-		}
+	req.streamTimeout = timeout
+	if lastEventID != nil {
+		req.headers = map[string]string{"Last-Event-ID": strconv.Itoa(*lastEventID)}
 	}
 	return r.client.doEventStream(ctx, req)
+}
+
+// transcriptErrorCode is the code of a transcript.error frame, "" when absent.
+func transcriptErrorCode(data []byte) string {
+	var fields struct {
+		Code *string `json:"code"`
+	}
+	_ = json.Unmarshal(data, &fields)
+	if fields.Code == nil {
+		return ""
+	}
+	return *fields.Code
 }
 
 // transcriptClosedByServer turns a transcript.error frame into the error
@@ -1683,7 +1777,8 @@ func (r *AgentSessionsResource) Close(ctx context.Context, agentSessionID string
 
 // LivekitToken mints a fresh live-video token for the agent session's
 // video room. Use this when the LiveKit field on the created session is
-// absent OR when the 24h token TTL has expired. Returns the same 5-field
+// absent OR each time you connect again (a token starts a connection only
+// within 10 minutes of being minted). Returns the same 5-field
 // LiveKitInfo shape that AgentSession.LiveKit carries; one type, two paths.
 //
 // Errors (mapped to typed Driftstack errors):
@@ -1914,6 +2009,65 @@ func (r *AgentSessionsResource) Stop(ctx context.Context, agentSessionID string)
 	req := requestOptions{
 		method: "POST",
 		path:   "/v1/agent-sessions/" + url.PathEscape(agentSessionID) + "/stop",
+		body:   struct{}{},
+		out:    &out,
+	}
+	if err := r.client.do(ctx, req); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// PauseAgentTaskResponse is returned by PauseTask. Status is "pausing" or
+// "already_pausing" (both 202).
+type PauseAgentTaskResponse struct {
+	Status    string `json:"status"`
+	SessionID string `json:"session_id"`
+}
+
+// ResumeAgentTaskResponse is returned by ResumeTask. Status is "resumed" (202:
+// a pause was lifted) or "not_paused" (200: nothing was paused).
+type ResumeAgentTaskResponse struct {
+	Status    string `json:"status"`
+	SessionID string `json:"session_id"`
+}
+
+// PauseTask pauses the session's running AI task without aborting it. It
+// returns as soon as the pause is asked for; the task parks at its next step
+// boundary (after the steps it is on, before it looks at the page again) and
+// its own Message stream carries a turn_paused event when it has. Nothing is
+// aborted and no AI credit is spent while it waits; Stop still ends a paused
+// task at once.
+//
+// Errors (mapped to typed Driftstack errors):
+//   - 404 — session unknown (or cross-account; existence not leaked)
+//   - 409 *ConflictError — this server holds no running task for the session
+//     (there is none, or another server holds it); try again in a moment if a
+//     task is running
+//   - 503 *FeatureUnavailableError — pausing is not switched on yet
+func (r *AgentSessionsResource) PauseTask(ctx context.Context, agentSessionID string) (*PauseAgentTaskResponse, error) {
+	var out PauseAgentTaskResponse
+	req := requestOptions{
+		method: "POST",
+		path:   "/v1/agent-sessions/" + url.PathEscape(agentSessionID) + "/pause-task",
+		body:   struct{}{},
+		out:    &out,
+	}
+	if err := r.client.do(ctx, req); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ResumeTask lets a paused AI task go on. Before it plans again the task reads
+// the page as it is now, so anything done in the browser meanwhile is seen, not
+// assumed. (Not Resume: that continues a session paused on a bot check.) Errors
+// as for PauseTask.
+func (r *AgentSessionsResource) ResumeTask(ctx context.Context, agentSessionID string) (*ResumeAgentTaskResponse, error) {
+	var out ResumeAgentTaskResponse
+	req := requestOptions{
+		method: "POST",
+		path:   "/v1/agent-sessions/" + url.PathEscape(agentSessionID) + "/resume-task",
 		body:   struct{}{},
 		out:    &out,
 	}

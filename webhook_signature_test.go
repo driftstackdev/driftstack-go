@@ -195,7 +195,7 @@ func TestVerifyWebhookSignature_CustomTolerance(t *testing.T) {
 	}
 }
 
-// V-359 — rotation-grace: HeaderPrev allows acceptance during the 24h
+// Rotation-grace: HeaderPrev allows acceptance during the 24h
 // dual-sign window when the customer hasn't yet rolled the new secret
 // across their verifier.
 func TestVerifyWebhookSignature_V359_AcceptsPrevWhenOldSecret(t *testing.T) {
@@ -324,7 +324,7 @@ func TestVerifyWebhookSignature_CaseInsensitivityDoesNotWeaken(t *testing.T) {
 	}
 }
 
-// V-2010 — hmac.New accepts a zero-length key and returns a perfectly good
+// Hmac.New accepts a zero-length key and returns a perfectly good
 // digest, so an attacker who knows the body and timestamp could compute
 // HMAC-SHA256("", "<t>.<body>") and VerifyWebhookSignature returned true. The
 // forgery below is built with the EMPTY key on purpose: a signature made with a

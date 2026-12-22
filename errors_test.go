@@ -26,12 +26,12 @@ func TestErrorFromResponseMapsProblemTypes(t *testing.T) {
 		{"https://errors.driftstack.dev/validation-failed", &ValidationError{}, ErrValidation},
 		{"https://errors.driftstack.dev/session-destroyed", &SessionDestroyedError{}, ErrSessionDestroyed},
 		{"https://errors.driftstack.dev/driver-error", &DriverError{}, ErrDriverError},
-		// V-437 — auth-flow problem types.
+		// Auth-flow problem types.
 		{"https://errors.driftstack.dev/email-already-registered", &EmailAlreadyRegisteredError{}, ErrEmailAlreadyRegistered},
 		{"https://errors.driftstack.dev/invalid-credentials", &InvalidCredentialsError{}, ErrInvalidCredentials},
 		{"https://errors.driftstack.dev/invalid-auth-token", &InvalidAuthTokenError{}, ErrInvalidAuthToken},
 		{"https://errors.driftstack.dev/email-not-verified", &EmailNotVerifiedError{}, ErrEmailNotVerified},
-		// V-438 — remaining problem types.
+		// Remaining problem types.
 		{"https://errors.driftstack.dev/feature-unavailable", &FeatureUnavailableError{}, ErrFeatureUnavailable},
 		{"https://errors.driftstack.dev/mfa-step-up-required", &MfaStepUpRequiredError{}, ErrMfaStepUpRequired},
 		{"https://errors.driftstack.dev/internal", &InternalError{}, ErrInternal},
@@ -222,7 +222,7 @@ func TestQuotaExceededExtractsFields(t *testing.T) {
 	}
 }
 
-// 2026-10-05 — the profile limit's refusal carries trash_count.
+// The profile limit's refusal carries trash_count.
 func TestQuotaExceededExtractsTrashCount(t *testing.T) {
 	t.Parallel()
 	body := []byte(`{"type":"https://errors.driftstack.dev/tier-limit","title":"Tier limit reached","status":429,"detail":"at the cap","current":25,"limit":25,"resource":"profile","tier":"starter_v3","trash_count":4}`)
@@ -242,7 +242,7 @@ func TestQuotaExceededExtractsTrashCount(t *testing.T) {
 	}
 }
 
-// 2026-10-08 — the Trash counts toward no limit; a restore needs a free slot
+// The Trash counts toward no limit; a restore needs a free slot
 // and is capped per rolling 30 days. The two restore refusals are tier-limit
 // 429s told apart by Code.
 func TestQuotaExceededExtractsTheRestoreRefusals(t *testing.T) {
@@ -298,7 +298,7 @@ func TestSessionTimeoutExtractsTimeoutMs(t *testing.T) {
 
 func TestProfileInUseExtractsActiveSessionID(t *testing.T) {
 	t.Parallel()
-	// Harness finding #7 — single-active-session-per-profile guard 409. The server
+	// Single-active-session-per-profile guard 409. The server
 	// spreads active_session_id to the problem top level; the SDK surfaces it as
 	// ActiveSessionID (cross-SDK parity with TS err.activeSessionId / Python
 	// err.active_session_id). errors.Is matches BOTH ErrProfileInUse and the
@@ -494,7 +494,7 @@ func TestDeviceUnavailableWithoutAReasonLeavesItEmpty(t *testing.T) {
 
 func TestProxyRequiredCarriesItsCode(t *testing.T) {
 	t.Parallel()
-	// 2026-09-27 — a session asked for without a saved proxy of the customer's
+	// A session asked for without a saved proxy of the customer's
 	// is refused 422 proxy-required before anything is created.
 	body := []byte(`{"type":"https://errors.driftstack.dev/proxy-required","title":"Proxy required","status":422,"detail":"Pass proxy_id: the id of one of your saved proxies (GET /v1/account/me/proxies, with an account_owner key). Every agent session runs through a proxy you chose.","code":"proxy_required"}`)
 	err := errorFromResponse(422, body, "")
@@ -518,7 +518,7 @@ func TestProxyRequiredCarriesItsCode(t *testing.T) {
 
 func TestAiCreditsExhaustedCarriesItsReasonAndAmounts(t *testing.T) {
 	t.Parallel()
-	// 2026-09-29 — the AI credits 402 launched with the 2026-09 plans.
+	// The AI credits 402 launched with the 2026-09 plans.
 	body := []byte(`{"type":"https://errors.driftstack.dev/ai-credits-exhausted","title":"AI credits exhausted","status":402,"detail":"You have used your AI credits for now.","reason":"debt","debt_reason":"plan_change","debt_credits":12}`)
 	err := errorFromResponse(402, body, "")
 	var ac *AiCreditsExhaustedError
@@ -541,7 +541,7 @@ func TestAiCreditsExhaustedCarriesItsReasonAndAmounts(t *testing.T) {
 
 func TestTrialEndedIsItsOwnError(t *testing.T) {
 	t.Parallel()
-	// 2026-09-29 — the trial's session refusal launched with the 2026-09 plans.
+	// The trial's session refusal launched with the 2026-09 plans.
 	body := []byte(`{"type":"https://errors.driftstack.dev/trial-ended","title":"Trial ended","status":402,"detail":"Your free trial has ended."}`)
 	err := errorFromResponse(402, body, "")
 	var te *TrialEndedError
@@ -611,8 +611,8 @@ func TestSentinelErrorsAreDistinct(t *testing.T) {
 	}
 }
 
-// V-491 — public IsRetryable predicate. Mirrors the V-489 TS /
-// V-490 Python implementations.
+// Public IsRetryable predicate. Mirrors the TS /
+// Python implementations.
 func TestIsRetryableTransport(t *testing.T) {
 	t.Parallel()
 	err := &TransportError{apiError: apiError{Message: "network down"}}
@@ -676,7 +676,7 @@ func TestIsRetryableNonDriftstackError(t *testing.T) {
 	}
 }
 
-// Lane 151 — the agent-session create's concurrency 429 names the open
+// The agent-session create's concurrency 429 names the open
 // sessions; absent or malformed ids read as nil (not sent), an empty array as
 // an empty, non-nil slice.
 func TestConcurrencyLimitError_OpenSessionIDs(t *testing.T) {
@@ -691,7 +691,7 @@ func TestConcurrencyLimitError_OpenSessionIDs(t *testing.T) {
 		{"listed", `,"open_session_ids":["agt_1","agt_2"],"open_session_ids_truncated":true`, []string{"agt_1", "agt_2"}, false, true},
 		{"empty", `,"open_session_ids":[],"open_session_ids_truncated":false`, []string{}, false, false},
 		{"non-string", `,"open_session_ids":["agt_1",7],"open_session_ids_truncated":"yes"`, nil, true, false},
-		// A7 RA2-1: a value that is not a list at all is nil (not sent).
+		// A value that is not a list at all is nil (not sent).
 		{"string", `,"open_session_ids":"agt_x","open_session_ids_truncated":false`, nil, true, false},
 		{"object", `,"open_session_ids":{"0":"agt_x"},"open_session_ids_truncated":false`, nil, true, false},
 		{"null", `,"open_session_ids":null,"open_session_ids_truncated":false`, nil, true, false},

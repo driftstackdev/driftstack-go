@@ -1,5 +1,5 @@
 // Package main is the quickstart example for the Driftstack Go SDK: run an
-// agent session — create it through one of your saved proxies, give the AI a
+// agent session: create it through one of your saved proxies, give the AI a
 // task, print its answer, close it.
 //
 // Run:

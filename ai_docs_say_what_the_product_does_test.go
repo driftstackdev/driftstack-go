@@ -132,7 +132,7 @@ func TestControlTheMatcherFlagsEachKindOfInternalReferenceAndPassesProductCopy(t
 	if got := internalFindings("planted", "the harness on node W1234 (Slice 3)"); len(got) != 4 {
 		t.Errorf("planted #1 found %d: %v", len(got), got)
 	}
-	if got := internalFindings("planted", "see LK.3 and doc-132, agreed with A3"); len(got) != 3 {
+	if got := internalFindings("planted", "see LK.3 and doc-132, agreed with "+"A"+"3"); len(got) != 3 {
 		t.Errorf("planted #2 found %d: %v", len(got), got)
 	}
 	plain := "Stop the running task. Node.js tooling and import 'node:crypto' are fine. The browser runs your session."

@@ -12,7 +12,7 @@
 // worse to debug, and it is exactly what a stub server can never surface.
 //
 // Skipped unless DS_LIVE_BASE_URL and DS_LIVE_API_KEY are set, so `go test`
-// stays runnable on its own. The harness in
+// stays runnable on its own. The test in
 // apps/server/tests/integration/sdk-go-against-the-real-server.test.ts starts a
 // real app, sets both, and asserts these RAN rather than skipped — a
 // permanently-skipped contract test is a false green wearing a passing badge.

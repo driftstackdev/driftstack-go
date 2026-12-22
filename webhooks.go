@@ -176,6 +176,23 @@ func (r *WebhooksResource) RotateSecret(ctx context.Context, webhookID string) (
 	return &out, nil
 }
 
+// ReEnable re-enables an auto-disabled webhook endpoint (resets disabled_at to
+// null, active to true, and consecutive_failures to 0). Refuses explicitly
+// deleted endpoints with 409 Conflict. Requires the account_owner scope on the
+// calling key.
+func (r *WebhooksResource) ReEnable(ctx context.Context, webhookID string) (*WebhookEndpoint, error) {
+	var out WebhookEndpoint
+	if err := r.client.do(ctx, requestOptions{
+		method: "POST",
+		path:   "/v1/webhooks/" + url.PathEscape(webhookID) + "/re-enable",
+		body:   struct{}{},
+		out:    &out,
+	}); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // SendTestWebhookResponse — the synthetic test.ping delivery
 // receipt. The endpoint receives the event regardless of which event
 // types it's subscribed to.

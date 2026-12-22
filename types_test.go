@@ -177,10 +177,10 @@ func TestInteractActionConstructors(t *testing.T) {
 	}
 }
 
-// Arc 5 EGRESS eg.1.g.2 — Session unmarshalling round-trips the
+// Session unmarshalling round-trips the
 // new egress_capability_report field. Pins that the raw payload
 // survives the JSON wire boundary as a typed map[string]any so
-// customer code can branch on harness-emitted fields the SDK
+// customer code can branch on server-emitted fields the SDK
 // schema doesn't formally know about.
 func TestSessionUnmarshallingEgressCapabilityReport(t *testing.T) {
 	body := []byte(`{
@@ -227,7 +227,7 @@ func TestSessionUnmarshallingEgressCapabilityReport(t *testing.T) {
 }
 
 // Defensive: a Session without egress_capability_report (e.g.
-// pre-migration row, non-SOCKS5 session, or harness hasn't emitted
+// pre-migration row, non-SOCKS5 session, or no report emitted
 // yet) unmarshals with the field as nil — NOT an empty map. This
 // lets customer code use `if sess.EgressCapabilityReport != nil`
 // as the gating check.

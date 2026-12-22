@@ -302,13 +302,13 @@ type CreateSessionRequest struct {
 	Purpose   SessionPurpose `json:"purpose,omitempty"`
 	Label     string         `json:"label,omitempty"`
 	Metadata  map[string]any `json:"metadata,omitempty"`
-	// ProfileID binds the session to a persistent antidetect profile
+	// ProfileID binds the session to a persistent browser profile
 	// (cookies/localStorage/archetype inherited). Optional.
 	ProfileID string `json:"profile_id,omitempty"`
-	// BehavioralProfile selects the per-session persona (2026-06-05).
+	// BehavioralProfile selects the per-session persona.
 	BehavioralProfile BehavioralProfile `json:"behavioral_profile,omitempty"`
 	// ProxyID is the id of one of your saved proxies; the session's traffic
-	// goes out through it (2026-10-02). A deployment that requires a proxy of
+	// goes out through it. A deployment that requires a proxy of
 	// your own refuses a create without one with a 422 *ProxyRequiredError;
 	// from a profile bound to a proxy, that proxy is used when this is empty.
 	ProxyID string `json:"proxy_id,omitempty"`
@@ -810,7 +810,7 @@ type Profile struct {
 	Description *string  `json:"description"`
 	Folder      *string  `json:"folder"`
 	Tags        []string `json:"tags"`
-	// Icon + Note — per-account UI metadata (2026-06-16). Icon = short emoji
+	// Icon + Note — per-account UI metadata. Icon = short emoji
 	// (nil/empty = monogram); Note = short inline annotation.
 	Icon *string `json:"icon"`
 	Note *string `json:"note"`
@@ -848,7 +848,7 @@ type Profile struct {
 	LastSavedAt *time.Time `json:"last_saved_at"`
 	CreatedAt   time.Time  `json:"created_at"`
 	UpdatedAt   time.Time  `json:"updated_at"`
-	// DeletedAt — L4b recycle bin. nil for a live profile; set to the trash
+	// DeletedAt — recycle bin. nil for a live profile; set to the trash
 	// timestamp for a soft-deleted one (only ListTrash returns trashed rows).
 	DeletedAt *time.Time `json:"deleted_at"`
 	// PurgesAt — set on a profile in the Trash: the earliest time the profile
@@ -1085,7 +1085,7 @@ type ProfilesListPage struct {
 	NextCursor *string   `json:"next_cursor"`
 }
 
-// ProfilesTrashList — L4b recycle bin. The trashed-profiles list is small +
+// ProfilesTrashList — recycle bin. The trashed-profiles list is small +
 // ephemeral, so it's an unpaginated { data } envelope (no cursor).
 type ProfilesTrashList struct {
 	Data []Profile `json:"data"`

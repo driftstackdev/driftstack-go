@@ -123,7 +123,7 @@ func TestFramePath_AResultHoldingAnIntentReadsIt(t *testing.T) {
 	}
 }
 
-// Review of the shadow-frame path (2026-10-04): a step read from an answer
+// Review of the shadow-frame path: a step read from an answer
 // and edited is sent as edited; an empty selector is never sent as position
 // 0; decoding keeps what the answer does not name, as encoding/json does.
 
@@ -234,7 +234,7 @@ func TestFramePath_DecodingKeepsWhatTheAnswerDoesNotName(t *testing.T) {
 	}
 }
 
-// 2026-10-04 — a level may find its frame by its address or name when the step
+// A level may find its frame by its address or name when the step
 // runs: encoded as {"src": …} / {"name": …}, read back into FramePath.
 
 func TestFramePath_AQueryLevelIsSentAsAnObjectWithOneKey(t *testing.T) {

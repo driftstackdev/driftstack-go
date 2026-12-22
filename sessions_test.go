@@ -12,7 +12,7 @@ import (
 // are safety-bearing. types_test.go owns the codec branches; these cases own
 // the wire path/method, the request body and the fact that a contradictory or
 // out-of-budget 200 body reaches the caller as an error rather than as a
-// fabricated verdict.
+// fabricated result.
 
 func TestSessions_Login_SubmittedBranch(t *testing.T) {
 	t.Parallel()
@@ -75,7 +75,7 @@ func TestSessions_Login_SafeRefusalBranch(t *testing.T) {
 func TestSessions_Login_RejectsContradictoryBody(t *testing.T) {
 	t.Parallel()
 	// A refusal that also claims a submitted URL: accepting it would tell the
-	// caller a credential reached the site when the harness refused to type it.
+	// caller a credential reached the site when the session refused to type it.
 	_, client := newServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"submitted":false,"credentials_truncated":true,"logged_in":false,` +
 			`"post_login_url":"https://example.test/leak","duration_ms":1}`))

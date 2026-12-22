@@ -114,18 +114,34 @@ turns: `Message` records your note and answers `Kind == "logged-manual"`.
 
 The endpoints a program calls are typed methods on resource accessors. All take `context.Context` first.
 
-| Accessor                  | Methods                                                                                                                                                                                                         |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `client.Sessions`         | `Create`, `List`, `Iterate`, `Get`, `Navigate`, `Interact`, `Wait`, `GetState`, `Capture`, `Extract`, `Destroy`; `Search` and `Login` are not available yet                                                     |
-| `client.AgentSessions`    | `Create`, `Get`, `List`, `Iterate`, `Message`, `GetCapture`, `Transcript`, `Stop`, `Close`, `LivekitToken`, `Resume`; `SetEgress` is not available yet (run AI tasks in a browser — see "Run an AI task" below) |
-| `client.Archetypes`       | `List` (the device + iOS + Safari combinations you can choose from)                                                                                                                                             |
-| `client.Egress`           | `ListProxies`, `CreateProxy`, `UpdateProxy`, `DeleteProxy`, `TestProxy` (reusable proxy CRUD); `AttachToSession` and `GetSessionProxy` are retired (they answer 410; set the proxy when you create the session) |
-| `client.Profiles`         | `Create`, `List`, `Iterate`, `Get`, `Update`, `Delete`, `ListTrash`, `Restore`, `Purge`, `Launch`, `Clone`, `Export`, `Import`, `Trim`, `Activity`                                                              |
-| `client.ProfileSnapshots` | `Capture`, `ListForProfile`, `List`, `Iterate`, `Get`, `Restore`, `Delete`                                                                                                                                      |
-| `client.Recipes`          | `Create`, `List`, `Iterate`, `Get`, `Delete`, `Suggest` (snapshot and manage an agent-session's intent_log; no execute method)                                                                                  |
-| `client.Usage`            | `CurrentPeriod`, `Series`                                                                                                                                                                                       |
-| `client.Webhooks`         | `Create`, `List`, `Get`, `Update`, `Delete`, `ListDeliveries`, `IterateDeliveries`, `ReplayDelivery`, `RotateSecret`, `SendTest`                                                                                |
-| `client.Account`          | `Whoami` (the account, key, tier and scopes behind this key), `RateLimits`, `GetBundledLlmStatus`; `Me` is deprecated                                                                                           |
+| Accessor                  | Methods                                                                                                                                                                                                                                                                                                           |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `client.Sessions`         | `Create`, `List`, `Iterate`, `Get`, `Destroy`; on hosted Driftstack `Navigate`, `Interact`, `Wait`, `GetState`, `Capture` and `Extract` answer 503 (see below); `Search` and `Login` are not available yet (503 on every deployment)                                                                              |
+| `client.AgentSessions`    | `Create`, `Get`, `List`, `Iterate`, `Message`, `RunSteps`, `GetCapture`, `ListFrames`, `Transcript`, `Stop`, `Close`, `Reopen`, `AddTokens`, `RegisterSecret`, `ListSecrets`, `DeleteSecret`, `LivekitToken`, `Resume`; `SetEgress` is not available yet (run AI tasks in a browser — see "Run an AI task" below) |
+| `client.Archetypes`       | `List` (the device + iOS + Safari combinations you can choose from)                                                                                                                                                                                                                                               |
+| `client.Egress`           | `ListProxies`, `CreateProxy`, `UpdateProxy`, `DeleteProxy`, `TestProxy` (reusable proxy CRUD); `AttachToSession` and `GetSessionProxy` are retired (they answer 410; set the proxy when you create the session)                                                                                                   |
+| `client.Profiles`         | `Create`, `List`, `Iterate`, `Get`, `Update`, `Delete`, `ListTrash`, `Restore`, `Purge`, `Launch`, `Clone`, `Export`, `Import`, `Trim`, `Activity`                                                                                                                                                                |
+| `client.ProfileSnapshots` | `Capture`, `ListForProfile`, `List`, `Iterate`, `Get`, `Restore`, `Delete`                                                                                                                                                                                                                                        |
+| `client.Recipes`          | `Create`, `List`, `Iterate`, `Get`, `Delete`, `Suggest` (snapshot and manage an agent-session's intent_log; no execute method)                                                                                                                                                                                    |
+| `client.Usage`            | `CurrentPeriod`, `Series`                                                                                                                                                                                                                                                                                         |
+| `client.Webhooks`         | `Create`, `List`, `Get`, `Update`, `Delete`, `ListDeliveries`, `IterateDeliveries`, `ReplayDelivery`, `RotateSecret`, `ReEnable`, `SendTest`                                                                                                                                                                      |
+| `client.Account`          | `Whoami` (the account, key, tier and scopes behind this key), `RateLimits`, `Limits`, `GetBundledLlmStatus`, `ListCredentials`; `Me` is deprecated                                                                                                                                                                |
+| `client.Support`          | `Create`, `List`, `Get`, `AddMessage`, `MarkRead`, `Close` (your support conversations)                                                                                                                                                                                                                           |
+
+On hosted Driftstack every session goes out through one of your saved proxies:
+`Sessions.Create` without a `ProxyID` is refused with a 422
+`*ProxyRequiredError`, and the step-by-step `Sessions` operations (`Navigate`,
+`Interact`, `Wait`, `GetState`, `Capture`, `Extract`) answer 503 on a session
+created with one. Drive pages with `client.AgentSessions` instead:
+`RunSteps` for steps you write, `Message` for a task in plain words.
+
+`client.Egress.DeleteProxy` without options answers 409
+`proxy_used_by_profiles` and deletes nothing while a profile uses the proxy
+(`IfUnused: true` asks for exactly that); with `Force: true` it deletes and
+detaches it. `DefaultProxyID` on a profile
+create or update binds a saved proxy, and `ClearDefaultProxyID` on an update
+unbinds it. The MCP tools `save_recipe_from_session`, `list_recipes` and
+`export_script` work on the same recipes as `client.Recipes`; none deletes one.
 
 API keys, team members, billing and orders, sign-in, two-factor, email
 preferences, legal acceptance and the audit log are managed in the
@@ -165,9 +181,11 @@ if err != nil {
 
 The full hierarchy lives in `errors.go`; the URI → type mapping is in `error_mapping.go`.
 
+Many refusals also carry a `code` that says which one it is, such as `proxy_required`, `plan_ended` or `provisioning_limit`. Read it from the typed error's `Problem["code"]` once `errors.As` has matched it, and branch on it, not on the `detail` sentence. Each error type's doc comment lists the codes it can carry, and the [errors reference](https://docs.driftstack.io/reference/errors/) lists them all.
+
 ## Retry
 
-Default: 3 retries with exponential backoff and full jitter, only for a request that is safe to send again (GET, PUT, DELETE, or a POST/PATCH with a non-blank idempotency key); the streamed `Message`, `RunSteps` and `Transcript` calls are always sent once. Honours `Retry-After` on `*RateLimitError`. Retryable: `*TransportError`, `*RateLimitError`, `*InternalError` — the plain 500 — `*SessionNotReadyError` and `*MaintenanceError`. Other typed errors propagate immediately, and so do the other 5xx kinds such as `*DriverError` (502), where retrying an idempotent call would not help. This is the same set the TypeScript and Python SDKs retry; `IsRetryable` is the exported predicate the loop uses.
+Default: 3 retries with exponential backoff and full jitter, only for a request that is safe to send again (GET, HEAD, PUT, DELETE, and a POST only from `AgentSessions.Create`, `AgentSessions.Reopen` and `Egress.CreateProxy` when you set an idempotency key); every other POST (`Profiles.Create` among them: it takes no key), every PATCH, any request to a `secrets` path, and the streamed `Message`, `RunSteps` and `Transcript` calls are always sent once. Honours `Retry-After` on `*RateLimitError`. Retryable: `*TransportError` (including a non-2xx answer whose body is not a problem document, such as a proxy's HTML error page), `*RateLimitError` (429), `*InternalError` — the plain 500 — `*SessionNotReadyError` (409, the browser is still starting) and `*MaintenanceError` (503, a booked maintenance window). Other typed errors propagate immediately, and so do the other 5xx kinds such as `*DriverError` (a 502, and the 503 for a step-by-step `Sessions` operation on hosted Driftstack), where retrying would not help; an unrecognised problem type is an `*UnknownError` and is not retried. `IsRetryable` is the exported predicate the loop uses.
 
 ```go
 client := driftstack.New(
@@ -335,10 +353,8 @@ A complete stdlib-only receiver lives in [`examples/webhook_receiver`](examples/
 - [`openai_tool_loop`](examples/openai_tool_loop/main.go) — the same loop with OpenAI function calling.
 - [`profile_management`](examples/profile_management/main.go) — persistent profiles: create, update, clone, iterate, delete.
 - [`pagination`](examples/pagination/main.go) — cursor pagination over list endpoints.
-- [`billing_flow`](examples/billing_flow/main.go) — billing state, checkout session, portal session.
-- [`crypto_checkout`](examples/crypto_checkout/main.go) — crypto checkout + order lifecycle (idempotency-key pattern).
-- [`egress_flow`](examples/egress_flow/main.go) — per-session SOCKS5 proxy config.
-- [`egress_openvpn`](examples/egress_openvpn/main.go) — OpenVPN egress variant.
+- [`egress_flow`](examples/egress_flow/main.go) — save a SOCKS5 proxy, bind it to a profile, delete it only once no profile uses it. A proxy is chosen when a session is created, never attached to a running one.
+- [`egress_openvpn`](examples/egress_openvpn/main.go) — OpenVPN egress variant. **It cannot run today:** a new OpenVPN or WireGuard proxy is refused at save with a 409 `*ConflictError` (`Problem["code"] == "vpn_egress_not_available_yet"`), a session through one saved earlier gets the same 409, and its attach step is retired (410). Use a SOCKS5 or HTTP proxy, set as `ProxyID` at create.
 - [`error_handling`](examples/error_handling/main.go) — `errors.As` + `errors.Is` patterns and a custom retry loop.
 - [`webhook_receiver`](examples/webhook_receiver/main.go) — stdlib HTTP receiver verifying signatures + dispatching by event type.
 - [`goroutine_pool`](examples/goroutine_pool/main.go) — fan out N concurrent agent sessions with a worker pool, each through your saved proxy.
@@ -352,7 +368,7 @@ client := driftstack.New(
     driftstack.WithBaseURL("https://api.driftstack.dev"),  // default
     driftstack.WithTimeout(30 * time.Second),              // default
     driftstack.WithRetry(driftstack.DefaultRetry()),
-    driftstack.WithHTTPClient(myCustom *http.Client),      // BYO transport
+    driftstack.WithHTTPClient(myCustomClient),             // BYO transport: an *http.Client
 )
 ```
 

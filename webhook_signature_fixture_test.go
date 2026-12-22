@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// V-1354 — verify a header the SERVER actually produced, not one this package built.
+// Verify a header the SERVER actually produced, not one this package built.
 //
 // `webhook_signature_test.go` signs its fixtures with the same constants it verifies them
 // under, so it proves the verifier is self-consistent and nothing more. The property
@@ -18,7 +18,7 @@ import (
 // Driven by `apps/server/tests/integration/webhook-signature-verifies-in-every-sdk.test.ts`,
 // which signs with the server's own function, writes the result to JSON and points
 // DS_SIG_FIXTURE at it. Skipped otherwise so `go test ./...` stays runnable alone — and the
-// server-side harness asserts this case RAN rather than skipped, because `go test` prints
+// server-side test asserts this case RAN rather than skipped, because `go test` prints
 // ok and exits 0 for a package whose tests all skipped.
 func TestVerifyServerEmittedSignatureFixture(t *testing.T) {
 	path := os.Getenv("DS_SIG_FIXTURE")
@@ -47,7 +47,7 @@ func TestVerifyServerEmittedSignatureFixture(t *testing.T) {
 	if !VerifyWebhookSignature([]byte(fx.Body), fx.Header, fx.Secret, at) {
 		t.Fatalf("a server-signed header did not verify under the current secret: %.48s", fx.Header)
 	}
-	// V-359 rotation: mid-grace the server emits `t=…,v1=<curr>,v1=<prev>`. A verifier that
+	// Rotation: mid-grace the server emits `t=…,v1=<curr>,v1=<prev>`. A verifier that
 	// reads only the FIRST v1 accepts the current secret and silently rejects every delivery
 	// a customer is still verifying with the previous one — the window rotation exists to
 	// make safe.

@@ -70,7 +70,7 @@ func TestAgentSessions_Create_NilBody(t *testing.T) {
 func TestAgentSessions_Create_IdempotencyKey(t *testing.T) {
 	t.Parallel()
 	_, client := newServer(t, func(w http.ResponseWriter, r *http.Request) {
-		// v2-#19 — SDK MUST forward IdempotencyKey via the
+		// The SDK MUST forward IdempotencyKey via the
 		// Idempotency-Key header so the server-side partial unique
 		// index on (account_id, idempotency_key) collapses retries.
 		if got := r.Header.Get("Idempotency-Key"); got != "idem-go-test" {
@@ -297,7 +297,7 @@ func TestAgentSessions_List(t *testing.T) {
 	}
 }
 
-// Lane 151 — Status reaches the wire alone, and Iterate keeps it on every page.
+// Status reaches the wire alone, and Iterate keeps it on every page.
 func TestAgentSessions_List_StatusFilter(t *testing.T) {
 	t.Parallel()
 	var queries []string
@@ -362,8 +362,7 @@ func TestAgentSessions_Message_ByokOption(t *testing.T) {
 	_, client := newServer(t, func(w http.ResponseWriter, r *http.Request) {
 		// BYOK convenience: the option must set the
 		// x-byok-anthropic-api-key header. Matches the server-side
-		// header reading at apps/server/src/routes/agent-sessions.ts
-		// (commit 1b97a5e0).
+		// header reading at apps/server/src/routes/agent-sessions.ts.
 		if got := r.Header.Get("x-byok-anthropic-api-key"); got != "sk-ant-test-byok" {
 			t.Errorf("byok header=%q", got)
 		}
@@ -497,7 +496,7 @@ func TestAgentSessions_CloseOnlyIfStale(t *testing.T) {
 	}
 }
 
-// LK.3 — POST /v1/agent-sessions/:id/livekit-token. Returns the
+// POST /v1/agent-sessions/:id/livekit-token. Returns the
 // same LiveKitInfo shape that AgentSession.LiveKit carries.
 func TestAgentSessions_LivekitToken(t *testing.T) {
 	t.Parallel()
@@ -529,7 +528,7 @@ func TestAgentSessions_LivekitToken(t *testing.T) {
 	}
 }
 
-// LK.3 — URL-encodes the session id so ids with spaces don't
+// URL-encodes the session id so ids with spaces don't
 // break route matching server-side. Matches the
 // TestAgentSessions_Get_URLEscapes pattern (url.PathEscape on
 // the id segment, then assert r.URL.EscapedPath()).
@@ -557,7 +556,7 @@ func TestAgentSessions_LivekitToken_URLEscapes(t *testing.T) {
 // Pagination. List and Iterate had no arms at all: the tests above cover Create,
 // Get, Message, Close and LivekitToken, so nothing asserted
 // that a caller's Limit or Cursor ever reached the wire. The TS and Python SDKs
-// carried the identical gap (V-1974, V-1976).
+// carried the identical gap.
 func TestAgentSessions_List_ForwardsPaginationOnlyWhenSet(t *testing.T) {
 	t.Parallel()
 	var rawQuery string
@@ -665,7 +664,7 @@ func TestAgentSessionIsReadyReadsAnAbsentFieldAsReady(t *testing.T) {
 	}
 }
 
-// Lane 151 part B — IdleTimeoutSeconds rides the create body only when set,
+// IdleTimeoutSeconds rides the create body only when set,
 // and the session reads it back; nil sends no key.
 func TestAgentSessions_Create_IdleTimeoutSeconds(t *testing.T) {
 	t.Parallel()

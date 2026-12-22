@@ -53,11 +53,22 @@
 // type customers can switch on with errors.As. The retry policy is
 // applied automatically (configurable via [WithRetry]) and honours
 // Retry-After. Retries fire on transport errors, on 429 rate limits,
-// and on InternalError — the plain 500. Every other typed error is
-// terminal, including the other 5xx kinds such as DriverError (502),
-// where retrying an idempotent call would not help. That is the same
+// and on InternalError — the plain 500 — and also on SessionNotReadyError
+// (409: the session's browser is still starting, nothing ran) and
+// MaintenanceError (503: a booked maintenance window, nothing was
+// created). Every other typed error is
+// terminal, including the other 5xx kinds such as DriverError (502), and
+// the 503 a step-by-step Sessions operation answers on hosted Driftstack,
+// where retrying would not help. That is the same
 // set the TypeScript and Python SDKs retry; [IsRetryable] is the
 // exported predicate, and the loop uses it.
+//
+// Only a request that is safe to send again is retried: GET, HEAD, PUT,
+// DELETE, and a POST only from AgentSessions.Create, AgentSessions.Reopen
+// and Egress.CreateProxy when an IdempotencyKey is set. Every other POST
+// (Profiles.Create among them: it takes no key), every PATCH, any request
+// to a secrets path, and the streamed Message, RunSteps and Transcript
+// calls are sent once.
 //
 // Because a transport error can mean a request the server already
 // processed but whose response was lost, an automatically-retried create

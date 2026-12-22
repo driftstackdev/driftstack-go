@@ -42,6 +42,26 @@ func (e *apiError) Error() string {
 
 func (e *apiError) Unwrap() error { return e.Cause }
 
+// problemDoc gives IsRetryable and the retry loop the parsed problem of any
+// typed error, which all embed apiError. Nil for a transport-level failure.
+func (e *apiError) problemDoc() map[string]any { return e.Problem }
+
+// problemCarrier is any SDK error that carries a parsed problem document.
+type problemCarrier interface {
+	problemDoc() map[string]any
+}
+
+// serverRetryable reports the problem's own `retryable` member, and whether
+// the server sent a boolean one.
+func serverRetryable(err error) (retryable bool, told bool) {
+	var pc problemCarrier
+	if !errors.As(err, &pc) {
+		return false, false
+	}
+	retryable, told = pc.problemDoc()["retryable"].(bool)
+	return retryable, told
+}
+
 // Sentinel errors so callers can use errors.Is for category matching
 // without unwrapping to the typed shape. errors.As is still the right
 // path when the typed payload (RetryAfterSeconds, etc.) matters.
@@ -131,6 +151,10 @@ func (e *RevokedKeyError) Is(target error) bool { return target == ErrRevokedKey
 // ForbiddenError — 403: the key is valid but may not do this. Usually a
 // missing scope or a plan without the feature; on an agent session it can
 // also mean the chosen model needs your own Anthropic key (RequiresOwnKey).
+//
+// Codes it can carry, read from `Problem["code"]`, include
+// `owner_session_cookies_refused`: the session's cookies and localStorage are the
+// account owner's, and only the owner reads them.
 type ForbiddenError struct{ apiError }
 
 func (e *ForbiddenError) Is(target error) bool { return target == ErrForbidden || target == ErrAuth }
@@ -177,11 +201,21 @@ func (e *DashboardOnlyError) Is(target error) bool {
 // can tell a structural "couldn't make sense of the request at all"
 // failure apart from "these specific fields are invalid". Mirrors the TS +
 // Python SDKs' BadRequestError.
+//
+// Codes it can carry, read from `Problem["code"]`, include
+// `device_closed_for_new_profiles` or `no_device_open_for_new_profiles` (the iPhone
+// model named takes no new profiles; choose another), `humanize_not_available`,
+// `network_detail_not_offered`, and `proxy_limit_reached` (the account holds as many
+// saved proxies as its plan allows).
 type BadRequestError struct{ apiError }
 
 func (e *BadRequestError) Is(target error) bool { return target == ErrBadRequest }
 
 // ValidationError — 400 or 422 with the validation-failed problem type.
+//
+// Codes it can carry, read from `Problem["code"]`, include
+// `upstream_proxy_not_public` (`field` is `proxy.host`): the proxy's address was not a
+// public address when the session started; change the proxy.
 type ValidationError struct{ apiError }
 
 func (e *ValidationError) Is(target error) bool { return target == ErrValidation }
@@ -194,6 +228,12 @@ func (e *NotFoundError) Is(target error) bool { return target == ErrNotFound }
 // ConflictError — 409: the request conflicts with the current state. On an
 // agent-session message the accessors below say which conflict it is; each
 // returns its zero value when the server did not send the field.
+//
+// Codes it can carry, read from `Problem["code"]`, include
+// `proxy_detached` (the profile's proxy was deleted; choose a proxy),
+// `vpn_egress_not_available_yet` (no machine can run an OpenVPN or WireGuard proxy yet),
+// `frame_not_found`, `frame_match_ambiguous` or `frame_match_unconfirmed` (a capture's
+// `frame_match`), and `webhook_deleted` (a deleted webhook cannot be re-enabled).
 type ConflictError struct{ apiError }
 
 func (e *ConflictError) Is(target error) bool { return target == ErrConflict }
@@ -318,6 +358,11 @@ func reDecodeProblemField(problem map[string]any, key string, out any) bool {
 // RateLimitError — 429 token-bucket. RetryAfterSeconds is the server's
 // hint; the SDK's retry policy already honours it automatically, so most
 // callers don't need to read this field.
+//
+// Codes it can carry, read from `Problem["code"]`, include
+// `provisioning_limit` (as many sessions are starting at once as the plan allows) and
+// `proxy_failure_backoff` (the account's last sessions could not connect through their
+// proxy; check it before starting more).
 type RateLimitError struct {
 	apiError
 	RetryAfterSeconds int
@@ -471,6 +516,10 @@ func (e *UpgradeRequiredError) Is(target error) bool { return target == ErrUpgra
 // "agt_…") — end it (or wait for it to finish) before launching another. A
 // create without a profile_id never raises this. errors.Is matches both
 // ErrProfileInUse and the broader ErrConflict.
+//
+// Codes it can carry, read from `Problem["code"]`, include
+// `delete_while_running`: a profile delete was refused because the profile has a live
+// session.
 type ProfileInUseError struct {
 	apiError
 	ActiveSessionID string
@@ -852,6 +901,12 @@ func (e *PairModeStateInvalidTransitionError) Is(target error) bool {
 // ConflictError, ConcurrencyLimitError, all auth-flow errors,
 // FeatureUnavailableError, MfaStepUpRequiredError.
 //
+// The server's word wins: when the problem carries a boolean `retryable`
+// member, that is the answer, whatever the type. A 503 FeatureUnavailableError
+// with `retryable: true` (no machine could take the session just then;
+// nothing was created) is retryable; a SessionNotReadyError or
+// MaintenanceError with `retryable: false` is not.
+//
 // Use this from your own retry/backoff loop when the built-in
 // retry in retry.go doesn't fit. Honour the Retry-After hint on
 // RateLimitError.RetryAfterSeconds when set.
@@ -878,6 +933,9 @@ func (e *PairModeStateInvalidTransitionError) Is(target error) bool {
 func IsRetryable(err error) bool {
 	if err == nil {
 		return false
+	}
+	if retryable, told := serverRetryable(err); told {
+		return retryable
 	}
 	var transport *TransportError
 	if errors.As(err, &transport) {

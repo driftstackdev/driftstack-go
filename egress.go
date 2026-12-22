@@ -44,12 +44,15 @@ type SessionProxyAttachResponse struct {
 type AccountProxyInput struct {
 	Label     string         `json:"label"`
 	Scheme    string         `json:"scheme,omitempty"` // empty omitted → server default (socks5); "" would fail the enum
-	Host      string         `json:"host"`
-	Port      int            `json:"port"`
+	Host      string         `json:"host,omitempty"`   // required except for scheme "vless", which takes it from its link
+	Port      int            `json:"port,omitempty"`   // required except for scheme "vless"
 	Username  *string        `json:"username,omitempty"`
 	Password  *string        `json:"password,omitempty"`
 	OpenVPN   map[string]any `json:"openvpn,omitempty"`
 	WireGuard map[string]any `json:"wireguard,omitempty"`
+	// VLESS — write-only: {"uri": "<the proxy link>"} with scheme "vless" and nothing else
+	// (no Host, Port or login). Wrapped on save and never returned.
+	VLESS map[string]any `json:"vless,omitempty"`
 	// ExpectedRevision — PUT only: the Revision last read; a proxy that moved
 	// on is refused (409, code "stale_revision") and nothing changes.
 	ExpectedRevision *int `json:"expected_revision,omitempty"`
@@ -69,7 +72,7 @@ type AccountProxyMetadata struct {
 	HasSecret   bool    `json:"has_secret"`
 	CreatedAt   string  `json:"created_at"`
 	UpdatedAt   string  `json:"updated_at"`
-	// HasPresharedKey / Config / Revision (2026-09-28): whether a WireGuard
+	// HasPresharedKey / Config / Revision: whether a WireGuard
 	// pre-shared key is stored; the NON-SECRET VPN fields (nil on socks5/http);
 	// and the revision every PUT moves — send it back as "expected_revision"
 	// in UpdateProxy's body to be told (409, code "stale_revision") when
@@ -77,6 +80,12 @@ type AccountProxyMetadata struct {
 	HasPresharedKey bool                   `json:"has_preshared_key"`
 	Config          *AccountProxyVpnConfig `json:"config"`
 	Revision        int                    `json:"revision"`
+	// EgressRealismTier: 1 = WireGuard or OpenVPN, 2 = SOCKS5 with UDP, 3 = TCP
+	// only (an HTTP proxy, or SOCKS5 whose test found no UDP). Nil unless HTTP
+	// proxies are switched on. EgressAvailable: HTTP proxies only, nil otherwise:
+	// whether a session with this proxy can start now.
+	EgressRealismTier *int  `json:"egress_realism_tier,omitempty"`
+	EgressAvailable   *bool `json:"egress_available,omitempty"`
 	// Changes is set only on the answer of CreateProxy / UpdateProxy, and only
 	// when the save changed something in the proxy that was sent (today: DNS
 	// addresses removed from a WireGuard config). Nil when the proxy was stored
@@ -84,7 +93,7 @@ type AccountProxyMetadata struct {
 	// stays comparable.
 	Changes *[]AccountProxySaveChange `json:"changes,omitempty"`
 	// MemberView / Country / Status — set on the narrow rows a team MEMBER
-	// gets from ListProxies in a team workspace (owner decision 3): name, type,
+	// gets from ListProxies in a team workspace: name, type,
 	// country and status only; Host, Port, Username and HasPassword are then
 	// absent. Owners and admins get full rows with MemberView false.
 	MemberView bool `json:"member_view,omitempty"`
@@ -220,7 +229,7 @@ type AccountProxyExitObserved struct {
 // AccountProxyList is the GET /v1/account/me/proxies envelope.
 type AccountProxyList struct {
 	Data []AccountProxyMetadata `json:"data"`
-	// Cap / Count (2026-09-28): the workspace's saved-proxy allowance under
+	// Cap / Count: the workspace's saved-proxy allowance under
 	// the owner's plan (nil = unmetered) and how many it holds.
 	Cap   *int `json:"cap"`
 	Count int  `json:"count"`
@@ -257,7 +266,7 @@ type AccountProxyTestResult struct {
 	InconclusiveKind string `json:"inconclusive_kind,omitempty"`
 	// MeasuredFrom is the older name for MeasuredBy below.
 	//
-	// Deprecated: superseded by MeasuredBy (2026-09-21). Still sent with its
+	// Deprecated: superseded by MeasuredBy. Still sent with its
 	// original values, unchanged, for an integration that already reads it;
 	// MeasuredBy is documented from here on.
 	MeasuredFrom *string `json:"measured_from,omitempty"`
@@ -273,8 +282,8 @@ type AccountProxyTestResult struct {
 	MeasuredBy *string `json:"measured_by,omitempty"`
 	// CheckRan is set when Driftstack ran a different check from the one asked
 	// for, and names it. Today: "full" on a quick check of an OpenVPN or
-	// WireGuard proxy, which can only be checked by bringing its tunnel up
-	// (2026-10-06). Nil otherwise.
+	// WireGuard proxy, which can only be checked by bringing its tunnel up.
+	// Nil otherwise.
 	CheckRan *string `json:"check_ran,omitempty"`
 	// OsFingerprint is the proxy's own TCP-stack fingerprint, present only when
 	// Driftstack actually observed it. Absent is "not observed", never
@@ -373,7 +382,7 @@ type AccountProxyVpnConfig struct {
 	Username      string `json:"username,omitempty"`
 	// MTU is the WireGuard MTU (1280-1500) when the saved configuration sets
 	// one; nil otherwise. Sent to the session's machine, which does not apply
-	// it yet (2026-10-06).
+	// it yet.
 	MTU *int `json:"mtu,omitempty"`
 	// PersistentKeepalive is the WireGuard keepalive in seconds (0-65535) when
 	// the saved configuration sets one; nil otherwise.
@@ -454,36 +463,38 @@ func (r *EgressResource) UpdateProxy(ctx context.Context, proxyID string, body m
 }
 
 // DeleteProxyOptions carries optional per-call flags for DeleteProxy.
-// IfUnused deletes the proxy only if no profile (not counting the Trash) uses
-// it; otherwise nothing changes and the server answers 409 with code
-// "proxy_used_by_profiles" and profiles_using. Force always deletes and
-// detaches. Setting both is a 400. A server older than IfUnused ignores it
-// and deletes anyway.
+// Force deletes the proxy even if profiles use it and detaches them. IfUnused
+// deletes it only if no profile (not counting the Trash) uses it, which is
+// what DeleteProxy does without Force anyway. Setting both is a 400.
 type DeleteProxyOptions struct {
 	Force    bool
 	IfUnused bool
 }
 
-// DeleteProxy removes a saved proxy by id. By default the delete also
-// detaches every profile that used it (proxy_choice "detached" until another
-// proxy is chosen); an optional *DeleteProxyOptions sets Force or IfUnused.
+// DeleteProxy removes a saved proxy by id, only if no profile (not counting
+// the Trash) uses it: otherwise nothing changes and the server answers 409
+// with code "proxy_used_by_profiles" and profiles_using (how many profiles
+// use it), so a program never leaves profiles without a proxy by accident. To
+// delete it anyway and detach those profiles (proxy_choice "detached" until
+// another proxy is chosen), pass &DeleteProxyOptions{Force: true}. A server
+// older than if_unused ignores it and deletes anyway.
 func (r *EgressResource) DeleteProxy(ctx context.Context, proxyID string, opts ...*DeleteProxyOptions) error {
 	req := requestOptions{
 		method: "DELETE",
 		path:   "/v1/account/me/proxies/" + url.PathEscape(proxyID),
 	}
+	var o DeleteProxyOptions
 	if len(opts) > 0 && opts[0] != nil {
-		q := url.Values{}
-		if opts[0].Force {
-			q.Set("force", "true")
-		}
-		if opts[0].IfUnused {
-			q.Set("if_unused", "true")
-		}
-		if len(q) > 0 {
-			req.query = q
-		}
+		o = *opts[0]
 	}
+	q := url.Values{}
+	if o.Force {
+		q.Set("force", "true")
+	}
+	if o.IfUnused || !o.Force {
+		q.Set("if_unused", "true")
+	}
+	req.query = q
 	return r.client.do(ctx, req)
 }
 

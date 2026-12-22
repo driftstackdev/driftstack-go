@@ -194,6 +194,10 @@ func TestEgress_DeleteProxy(t *testing.T) {
 		if r.URL.Path != "/v1/account/me/proxies/apx_1" || r.Method != "DELETE" {
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 		}
+		// Only if unused, without any option.
+		if r.URL.RawQuery != "if_unused=true" {
+			t.Errorf("query=%q want if_unused=true", r.URL.RawQuery)
+		}
 		w.WriteHeader(http.StatusNoContent)
 	})
 	if err := client.Egress.DeleteProxy(context.Background(), "apx_1"); err != nil {
@@ -212,12 +216,13 @@ func TestEgress_DeleteProxyOptions(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	ctx := context.Background()
-	for _, o := range []*DeleteProxyOptions{{Force: true}, {IfUnused: true}, {}, nil} {
+	for _, o := range []*DeleteProxyOptions{{Force: true}, {IfUnused: true}, {}, nil, {Force: true, IfUnused: true}} {
 		if err := client.Egress.DeleteProxy(ctx, "apx_1", o); err != nil {
 			t.Fatal(err)
 		}
 	}
-	want := []string{"force=true", "if_unused=true", "", ""}
+	// Only Force alone detaches; both together go out as asked (a 400 on the server).
+	want := []string{"force=true", "if_unused=true", "if_unused=true", "if_unused=true", "force=true&if_unused=true"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("queries=%q want %q", got, want)
 	}

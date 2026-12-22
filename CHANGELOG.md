@@ -6,13 +6,72 @@ follows [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-22
+
+v0.9.0 removes no exported name. One call does less by default: `Egress.DeleteProxy`
+no longer deletes a proxy that profiles use (the first entry under **Changed**).
+Upgrade with `go get github.com/driftstackdev/driftstack-go@v0.9.0`.
+
+The two "still-running" types and `AgentSession.Viewport` under **Added**, and the entries under
+**Documentation**, are already in the v0.8.0 module, whose changelog listed them as unreleased.
+
+### Fixed
+
+- **A `Retry-After` wait is spread a little.** The SDK waits the time the server asks for plus up
+  to 100 ms more, never less, so clients that got the same answer do not all send again in the
+  same millisecond. The TypeScript and Python SDKs add the same window from their next release.
+- **Retries back off at every attempt.** The backoff grew past the range of a `time.Duration`
+  after enough attempts (or with a very large `BackoffMultiplier`), and the overflow read as no
+  delay, so later retries fired at once. It is now capped at `MaxDelay` before it is converted,
+  and a `BackoffMultiplier` that is not a finite positive number reads as the default 2.0.
+- **Only a request that cannot do its work twice is retried, as in the TypeScript and Python
+  SDKs.** A POST is retried only on `AgentSessions.Create`, `AgentSessions.Reopen` and
+  `Egress.CreateProxy` with an idempotency key, whose handlers answer a repeat with the first
+  result; any other POST, every PATCH, and every request to a secrets path is sent once, key or
+  no key. A key the server would refuse (blank, over 255 characters, or with
+  whitespace inside) does not switch a retry on.
+- `AgentSessions.Transcript`: a reconnect after a server hand-over that is answered 429 now
+  waits its RetryAfterSeconds and tries again, within the same limits, instead of returning
+  `*RateLimitError` mid-stream. A 429 on your own first call is still returned.
+
+### Changed
+
+- **`Egress.DeleteProxy` deletes a proxy only if no profile uses it** (it sends
+  `if_unused=true` by default): a proxy in use answers 409 `proxy_used_by_profiles` with
+  `profiles_using`, and nothing changes. To delete it anyway and leave those profiles without a
+  proxy, pass `&DeleteProxyOptions{Force: true}`, the behaviour of v0.8.0. The TypeScript and
+  Python SDKs do the same from their next release.
+- **The server's `retryable` flag now wins.** `IsRetryable` and the built-in retry loop take a
+  problem's own boolean `retryable` over the error's type. A 503 `*FeatureUnavailableError` that says
+  `retryable: true` (no machine could take the session; nothing was created) is now retryable, and a
+  `retryable: false` answer is not, whatever its type. Without the flag nothing changes. The TypeScript
+  and Python SDKs do the same from their next release.
+- **The retry loop waits as long as the server asks.** Before, it honoured only a `*RateLimitError`'s
+  wait. It now also honours the `RetryAfterSeconds` of a `*SessionNotReadyError` or
+  `*MaintenanceError`, and any other problem's `retry_after_seconds`, still capped at `MaxDelay`.
+  The Python SDK does the same from its next release.
+- **`AgentSessions.Transcript` carries on across a server hand-over.** While the service deploys, it
+  closes open transcript streams with `transcript.error` code `shutdown`. `Transcript` now waits 1 to
+  10 seconds, reconnects from the last `Index` it handed to your callback, and you see no break. It
+  gives up after `TranscriptHandoffMaxReconnects` (5) hand-overs in a row with no entry between them,
+  and never waits past `Timeout`. Any other `transcript.error` still returns a `*TransportError`. Set
+  `TranscriptOptions.DisableShutdownReconnect` to get the `*TransportError` for `shutdown` too.
+
 ### Added
 
-- `DeleteProxy` takes an optional `*DeleteProxyOptions` (2026-11-02, B-4283): `IfUnused`
-  deletes the proxy only if no profile (not counting the Trash) uses it, else the server answers
-  409 `proxy_used_by_profiles` with `profiles_using` and nothing changes; `Force` always deletes
-  and detaches. Both together is a 400. Without options the call is unchanged. A server older than
-  `if_unused` ignores it and deletes anyway.
+- `AgentSessions.PauseTask` and `AgentSessions.ResumeTask`: pause the session's running AI task
+  without ending it, and let it go on. No AI credit is spent while it waits. A 503
+  `*FeatureUnavailableError` means pausing is not switched on yet.
+- `Webhooks.ReEnable`: switches an automatically disabled webhook endpoint on again (needs a key with
+  the `account_owner` scope).
+- `AccountProxyInput.VLESS` (json `vless`), for a proxy saved from its link with `Scheme: "vless"` and
+  no `Host`, `Port` or login. While this kind of proxy is not switched on, saving one is refused with
+  a 409 `*ConflictError` whose `Problem["code"]` is `"proxy_vless_not_available_yet"`, and nothing is
+  stored. For it, `Host` and `Port` are now left out of the body when they are empty; every other
+  scheme still needs both.
+- `AccountProxyMetadata.EgressRealismTier` and `EgressAvailable` (both pointers): how much
+  of a phone's own connection behaviour the proxy keeps (1 is the most, 3 the least), and for an HTTP
+  proxy whether a session with it can start now. Both are nil while HTTP proxies are not switched on.
 - `AgentMessageStillRunning` and `AgentStepsStillRunning`: the `202`
   `kind: "still-running"` body of a plain (non-streamed) `POST /message` or
   `POST /steps`, field for field as the published OpenAPI document has them.
@@ -29,7 +88,7 @@ follows [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ### Documentation
 
-- **`device_not_served` on `AgentSessions.Create` / `Reopen`** (2026-11-02, B-4236): a 503
+- **`device_not_served` on `AgentSessions.Create` / `Reopen`** (2026-11-02): a 503
   `*FeatureUnavailableError` with `Problem["code"] == "device_not_served"` means no machine can
   run the session's device soon (none runs it, or every one that does is out of service with no
   known end). `IsRetryable` is false for it (`retryable: false`, no `until`, no `Retry-After`);
@@ -38,7 +97,7 @@ follows [SemVer](https://semver.org/spec/v2.0.0.html).
   (`IsRetryable` true, `until`, `Retry-After` at most an hour on this create). Before this change
   both cases could be a `*MaintenanceError`. No SDK code change.
 
-- **`TrialEndedError` codes** (2026-10-20, B-414-c): the 402
+- **`TrialEndedError` codes** (2026-10-20): the 402
   `https://errors.driftstack.dev/trial-ended` can carry, in `Problem["code"]`,
   `"trial_on_hold"` (the free trial is paused for a check; it has not ended,
   and the problem's title is `"Free trial on hold"`), `"trial_already_used"`
@@ -118,7 +177,7 @@ model, some waits), which reaches every SDK version, upgraded or not. Upgrade wi
   that would need approval, or on a session whose browser cannot double-tap, the step is not run and
   nothing is sent. False (the default, omitted on the wire) is one tap.
 
-- **Profile transfer (B-1171, 2026-10-21):** `Profile.TransferredOutAt` is set
+- **Profile transfer (2026-10-21):** `Profile.TransferredOutAt` is set
   on the original a transfer leaves in the sender's trash (a timestamp only), null otherwise. A
   transfer now also carries `folder`, `tags`, `icon` and `note`, and is recorded as the audit
   actions `profile.transferred_out` / `profile.transferred_in`. New problem codes:

@@ -174,7 +174,7 @@ func (r *ProfilesResource) Delete(ctx context.Context, profileID string, opts ..
 // ListTrash returns the account's trashed (soft-deleted) profiles, most-
 // recently trashed first. Each carries DeletedAt and PurgesAt, the earliest
 // time the profile is permanently deleted (at least 7 days after the delete;
-// removal follows at the next daily clean-up). L4b recycle bin.
+// removal follows at the next daily clean-up). Recycle bin.
 func (r *ProfilesResource) ListTrash(ctx context.Context) (*ProfilesTrashList, error) {
 	var out ProfilesTrashList
 	if err := r.client.do(ctx, requestOptions{
@@ -189,7 +189,7 @@ func (r *ProfilesResource) ListTrash(ctx context.Context) (*ProfilesTrashList, e
 
 // Restore un-trashes a profile (clears DeletedAt). Returns a 404 error if
 // there's no trashed profile with that id, or 409 if a live profile already
-// holds the name (rename it first). L4b recycle bin.
+// holds the name (rename it first). Recycle bin.
 //
 // A restore needs a free slot, and each account may restore a limited number
 // of profiles in any rolling 30 days: 10% of the plan's profiles, and never
@@ -233,7 +233,7 @@ type RestoreProfileOptions struct {
 // Purge permanently deletes a trashed profile now, instead of at the end of
 // its 7 days in the trash. It frees no slot: a profile in the trash already
 // counts toward no limit. Returns a 404 error if there's no trashed profile
-// with that id. Irreversible. L4b recycle bin.
+// with that id. Irreversible. Recycle bin.
 func (r *ProfilesResource) Purge(ctx context.Context, profileID string) error {
 	return r.client.do(ctx, requestOptions{
 		method: "DELETE",
@@ -241,12 +241,12 @@ func (r *ProfilesResource) Purge(ctx context.Context, profileID string) error {
 	})
 }
 
-// LaunchProfileRequest — 2026-05-20 antidetect-browser-style one-shot
-// launch. Label is an optional override; everything else flows from
+// LaunchProfileRequest — a one-shot launch of a saved profile.
+// Label is an optional override; everything else flows from
 // the profile (archetype + metadata + last_used_at bumped
 // server-side).
 //
-// ProxyID (2026-10-02) is the id of one of your saved proxies, the same one
+// ProxyID is the id of one of your saved proxies, the same one
 // CreateSessionRequest takes; empty, the launch uses the proxy the profile is
 // bound to. A deployment that requires a proxy of your own refuses a launch
 // with neither with a 422 *ProxyRequiredError. This struct once carried a raw

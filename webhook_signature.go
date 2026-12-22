@@ -16,7 +16,10 @@ const DefaultWebhookTolerance = 5 * time.Minute
 // VerifyWebhookOptions tunes signature verification.
 type VerifyWebhookOptions struct {
 	// Tolerance is the max clock skew between server-issued timestamp
-	// and "now". Default DefaultWebhookTolerance.
+	// and "now". Default DefaultWebhookTolerance (the zero value). A
+	// negative Tolerance is a broken setting: every verification fails,
+	// as in the TypeScript and Python SDKs, rather than quietly using the
+	// default.
 	Tolerance time.Duration
 	// Now overrides time.Now for tests.
 	Now time.Time
@@ -66,6 +69,9 @@ func VerifyWebhookSignature(body []byte, header string, secret string, opts ...V
 	now := time.Now()
 	headerPrev := ""
 	if len(opts) > 0 {
+		if opts[0].Tolerance < 0 {
+			return false
+		}
 		if opts[0].Tolerance > 0 {
 			tolerance = opts[0].Tolerance
 		}
