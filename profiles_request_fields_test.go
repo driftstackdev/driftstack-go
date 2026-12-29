@@ -56,6 +56,17 @@ func TestProfiles_Create_SendsTheLaunchSettings(t *testing.T) {
 	}
 }
 
+func TestProfiles_Create_SendsTheWordLater(t *testing.T) {
+	t.Parallel()
+	body := captureProfileBody(t, "POST", func(c *Client) error {
+		_, err := c.Profiles.Create(context.Background(), &CreateProfileRequest{Name: "fresh", ProxyChoice: "later"})
+		return err
+	})
+	if want := `{"name":"fresh","proxy_choice":"later"}`; body != want {
+		t.Errorf("body\n got %s\nwant %s", body, want)
+	}
+}
+
 func TestProfiles_Create_LeavesTheLaunchSettingsOutWhenUnset(t *testing.T) {
 	t.Parallel()
 	body := captureProfileBody(t, "POST", func(c *Client) error {

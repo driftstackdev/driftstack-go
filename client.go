@@ -21,6 +21,12 @@ const DefaultBaseURL = "https://api.driftstack.dev"
 // doesn't pass http.Client with their own Timeout set.
 const DefaultTimeout = 30 * time.Second
 
+// startTimeout is the limit of a call that starts a browser, for a client that
+// was given none of its own (see WithTimeout). The API can hold a start until
+// the browser is up and ends any plain request after 60 seconds; 75 leaves room
+// for that answer to arrive. Mirrors the TS/Python SDKs.
+const startTimeout = 75 * time.Second
+
 // bodyTimeoutHeadroom is added on top of a body-declared long-running
 // operation timeout when deriving the transport timeout — covers network
 // round-trip + the server's scheduling slack so the client never aborts a
@@ -86,6 +92,9 @@ type Client struct {
 	// owns its own Timeout instead).
 	timeout time.Duration
 	retry   RetryConfig
+	// timeoutSet says that the caller chose the limit with WithTimeout: it then
+	// holds for a call that starts a browser too (see resolveTimeout).
+	timeoutSet bool
 
 	// Resource accessors (filled in by New).
 	//
@@ -130,7 +139,12 @@ func WithEffectiveAccount(ownerAccountID string) Option {
 // WithHTTPClient lets callers supply their own *http.Client (custom
 // Transport, timeouts, etc.). When set, the SDK won't apply its
 // default timeout on top (the supplied client's own Timeout / the
-// caller's context deadline govern instead).
+// caller's context deadline govern instead). A Timeout given for one
+// Message, RunSteps or Transcript call still counts.
+//
+// A client without a CheckRedirect follows no redirects here, as the default
+// one does not (see [New]). Set your own CheckRedirect to say otherwise. The
+// SDK works on a copy: the client you pass is never changed.
 func WithHTTPClient(h *http.Client) Option {
 	return func(c *Client) {
 		c.http = h
@@ -150,19 +164,35 @@ func WithRetry(cfg RetryConfig) Option {
 // context deadline — a long-running op whose body carries a longer
 // timeout_ms / timeout_seconds auto-raises above this base so the SDK never
 // aborts a request the server would still honour (see resolveTimeout).
+//
+// Without it a call may take DefaultTimeout, and one that starts a browser 75
+// seconds: Sessions.Create, AgentSessions.Create, AgentSessions.Reopen and
+// Profiles.Launch. A timeout you set holds for those four too.
 func WithTimeout(d time.Duration) Option {
 	return func(c *Client) {
+		c.timeoutSet = true
 		if c.http == nil {
 			c.timeout = d
 		}
 	}
 }
 
+// noRedirect keeps an http.Client from following redirects: an authenticated
+// JSON API call has no legitimate 3xx, and Go copies custom headers across a
+// cross-host redirect (only Authorization/Cookie are stripped), which would
+// leak the customer's BYOK Anthropic key + Idempotency-Key to a foreign host
+// (audit 2026-09-08). The 3xx comes back as it is, so do() surfaces it.
+func noRedirect(_ *http.Request, _ []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
 // New constructs a Driftstack client. The API key is required; pass
-// any combination of options for non-default behaviour.
+// any combination of options for non-default behaviour. Blanks and line
+// ends around the key are left out: a key read from a file often ends
+// with a line end, and net/http sends no header that holds one.
 func New(apiKey string, opts ...Option) *Client {
 	c := &Client{
-		apiKey:  apiKey,
+		apiKey:  strings.TrimSpace(apiKey),
 		baseURL: DefaultBaseURL,
 		retry:   DefaultRetry(),
 		timeout: DefaultTimeout,
@@ -174,16 +204,11 @@ func New(apiKey string, opts ...Option) *Client {
 		// No hard http.Client.Timeout — the per-request context deadline in
 		// do() governs instead, so a body-declared long-running timeout can
 		// raise above the base (DefaultTimeout / WithTimeout).
-		c.http = &http.Client{
-			// Do NOT follow redirects: an authenticated JSON API call has no
-			// legitimate 3xx, and Go copies custom headers across a cross-host
-			// redirect (only Authorization/Cookie are stripped), which would leak
-			// the customer's BYOK Anthropic key + Idempotency-Key to a foreign host
-			// (audit 2026-09-08). Return the 3xx as-is so do() surfaces it.
-			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		}
+		c.http = &http.Client{CheckRedirect: noRedirect}
+	} else if c.http.CheckRedirect == nil {
+		own := *c.http
+		own.CheckRedirect = noRedirect
+		c.http = &own
 	}
 
 	c.Sessions = &SessionsResource{client: c}
@@ -234,6 +259,9 @@ type requestOptions struct {
 	// representation. streamTimeout is its absolute SDK backstop.
 	eventStream   bool
 	streamTimeout time.Duration
+	// streamTimeoutGiven: the caller set it for this one call, so it counts
+	// beside a caller's own http client too.
+	streamTimeoutGiven bool
 	// onFrame, when set on an eventStream request, receives every progress
 	// frame (event name + raw JSON data) as it arrives; the stream is then
 	// parsed incrementally instead of being read whole first.
@@ -288,8 +316,11 @@ func (c *Client) do(ctx context.Context, opts requestOptions) error {
 // long absolute backstop instead of the generic 30s request deadline; 15s server
 // heartbeat comments keep intermediary/read-idle timers alive. Never retry: a
 // dropped turn stream may have already dispatched browser actions.
+//
+// With a caller's own http client (c.timeout is 0) the SDK's backstop steps
+// back; a limit the caller gave for this call does not.
 func (c *Client) doEventStream(ctx context.Context, opts requestOptions) error {
-	if c.timeout > 0 {
+	if c.timeout > 0 || opts.streamTimeoutGiven {
 		d := opts.streamTimeout
 		if d <= 0 {
 			d = AgentMessageStreamTimeout
@@ -309,21 +340,47 @@ func (c *Client) doEventStream(ctx context.Context, opts requestOptions) error {
 // timeout_ms / timeout_seconds (the navigate / wait / login / search contract,
 // up to 120s server-side) — so a 30s base never aborts a 90s op the server
 // would honour. The body timeout only ever RAISES the floor; a tiny body
-// timeout never shortens a longer configured base. Zero base (custom client)
-// returns zero (no SDK-applied timeout).
+// timeout never shortens a longer configured base. A client without a timeout
+// of its own gives a call that starts a browser startTimeout. Zero base (custom
+// client) returns zero (no SDK-applied timeout).
 func (c *Client) resolveTimeout(opts requestOptions) time.Duration {
 	if c.timeout <= 0 {
 		return 0
 	}
+	base := c.timeout
+	if !c.timeoutSet && startsABrowser(opts.method, opts.path) {
+		base = startTimeout
+	}
 	bodyTimeout := bodyOperationTimeout(opts.body)
 	if bodyTimeout <= 0 {
-		return c.timeout
+		return base
 	}
 	raised := bodyTimeout + bodyTimeoutHeadroom
-	if raised > c.timeout {
+	if raised > base {
 		return raised
 	}
-	return c.timeout
+	return base
+}
+
+// startPaths are the four calls that start a browser. The same list as the
+// TypeScript and Python SDKs.
+var startPaths = []*regexp.Regexp{
+	regexp.MustCompile(`^/v1/sessions$`),
+	regexp.MustCompile(`^/v1/agent-sessions$`),
+	regexp.MustCompile(`^/v1/agent-sessions/[^/.][^/]*/reopen$`),
+	regexp.MustCompile(`^/v1/profiles/[^/.][^/]*/launch$`),
+}
+
+func startsABrowser(method, path string) bool {
+	if method != http.MethodPost {
+		return false
+	}
+	for _, start := range startPaths {
+		if start.MatchString(path) {
+			return true
+		}
+	}
+	return false
 }
 
 // keyedPostRetryPaths are the only POST routes the SDK ever re-sends: each

@@ -1,25 +1,33 @@
 // Example: customer-configurable egress — the OpenVPN variant.
 //
-// Demonstrates the OpenVPN attach flow:
+// Demonstrates:
 //  1. Read the customer's .ovpn file from disk.
 //  2. Save it to the reusable proxy library.
-//  3. Attach it to an existing session.
+//  3. Start a session through it (set ProxyID on create).
 //
-// Server-side validation (api-types OpenVpnProxyConfigSchema) rejects
-// blobs missing the `client` or `remote <host> <port>` directives with
-// a 400 — surfacing as ValidationError in the SDK.
+// The API adds a missing `client` line by itself. It refuses a file without
+// a `remote` line that names the server, and a file made for a VPN server,
+// with a 400 — surfacing as BadRequestError in the SDK. A server address
+// that is not public surfaces as ValidationError. Two refusals are not about
+// the file: no machine takes a VPN right now (409, ConflictError, code
+// `vpn_egress_not_available_yet`), and your list of proxies is full (400,
+// BadRequestError, code `proxy_limit_reached`).
+//
+// The saved proxy stays in your list until you delete it, so each run adds one.
 //
 // Run with:
 //
 //     DRIFTSTACK_API_KEY=ds_live_... \
 //       DRIFTSTACK_OVPN_CONFIG_PATH=/path/to/my.ovpn \
-//       DRIFTSTACK_SESSION_ID=ses_xxx \
 //       go run ./examples/egress_openvpn
 
 package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -36,9 +44,8 @@ const maxOvpnBytes = 256 * 1024
 func main() {
 	apiKey := os.Getenv("DRIFTSTACK_API_KEY")
 	ovpnPath := os.Getenv("DRIFTSTACK_OVPN_CONFIG_PATH")
-	sessionID := os.Getenv("DRIFTSTACK_SESSION_ID")
-	if apiKey == "" || ovpnPath == "" || sessionID == "" {
-		log.Fatal("DRIFTSTACK_API_KEY + DRIFTSTACK_OVPN_CONFIG_PATH + DRIFTSTACK_SESSION_ID required")
+	if apiKey == "" || ovpnPath == "" {
+		log.Fatal("DRIFTSTACK_API_KEY + DRIFTSTACK_OVPN_CONFIG_PATH required")
 	}
 
 	blob, err := os.ReadFile(ovpnPath)
@@ -59,7 +66,6 @@ func main() {
 	if p := os.Getenv("DRIFTSTACK_OVPN_PASSWORD"); p != "" {
 		openvpn["password"] = p
 	}
-	proxy := map[string]any{"type": "openvpn", "openvpn": openvpn}
 
 	label := "openvpn-" + strings.TrimSuffix(filepath.Base(ovpnPath), filepath.Ext(ovpnPath))
 
@@ -85,26 +91,50 @@ func main() {
 		OpenVPN: openvpn,
 	})
 	if err != nil {
-		fmt.Fprintf(os.Stderr,
-			"CreateProxy rejected: %v\n"+
-				"Check that the config has `client` + `remote <host> <port>` directives.\n",
-			err)
-		os.Exit(3)
+		var badRequest *driftstack.BadRequestError
+		var validation *driftstack.ValidationError
+		var conflict *driftstack.ConflictError
+		var unavailable *driftstack.FeatureUnavailableError
+		switch {
+		case errors.As(err, &badRequest) && badRequest.Problem["code"] == "proxy_limit_reached",
+			errors.As(err, &conflict) && conflict.Problem["code"] == "vpn_egress_not_available_yet",
+			errors.As(err, &unavailable):
+			// Refused for a reason that is not in the file: the server's sentence says what to do.
+			fmt.Fprintf(os.Stderr, "OpenVPN proxy not saved: %v\nYour file is not the reason.\n", err)
+			os.Exit(2)
+		case errors.As(err, &badRequest), errors.As(err, &validation):
+			fmt.Fprintf(os.Stderr,
+				"OpenVPN proxy refused: %v\n"+
+					"Check that it is the client file of your VPN, with a `remote` line that names the server.\n",
+				err)
+			os.Exit(3)
+		default:
+			log.Fatalf("CreateProxy: %v", err)
+		}
 	}
 	fmt.Printf("Saved OpenVPN config id=%s label=%s scheme=%s\n", saved.ID, saved.Label, saved.Scheme)
 
-	// 2. Attach the proxy to the session.
-	attached, err := client.Egress.AttachToSession(ctx, sessionID, &driftstack.SessionEgressConfig{
-		SessionID: sessionID,
-		Proxy:     proxy,
-		EgressSafeguard: map[string]bool{
-			"block_direct_internet":     true,
-			"block_unproxied_dns":       true,
-			"block_webrtc_stun_leakage": true,
-		},
-	})
+	// 2. Start a session through the saved proxy.
+	agent, err := client.AgentSessions.Create(ctx, &driftstack.CreateAgentSessionRequest{
+		Mode:    "ai",
+		ProxyID: saved.ID,
+	}, &driftstack.CreateOptions{IdempotencyKey: newKey()})
 	if err != nil {
-		log.Fatalf("AttachToSession: %v", err)
+		log.Fatalf("AgentSessions.Create: %v", err)
 	}
-	fmt.Printf("Attached OpenVPN proxy; safeguards=%v\n", attached.Safeguards)
+	fmt.Printf("Created agent session %s through proxy %s\n", agent.ID, saved.ID)
+
+	// End it: a session holds a slot and uses session time until closed.
+	if err := client.AgentSessions.Close(ctx, agent.ID); err != nil {
+		log.Fatalf("AgentSessions.Close: %v", err)
+	}
+}
+
+// newKey returns a random idempotency key.
+func newKey() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b[:])
 }

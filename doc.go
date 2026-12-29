@@ -34,7 +34,7 @@
 //		}
 //	}
 //	run, err := client.AgentSessions.RunSteps(ctx, agent.ID, []driftstack.AgentIntent{
-//		{Kind: "navigate", URL: "https://example.com/"},
+//		{Kind: "navigate", URL: "https://driftstack.io/examples/shop/"},
 //		{Kind: "extract", Selector: "h1"},
 //	}, nil)
 //	if err != nil {
@@ -70,10 +70,11 @@
 // to a secrets path, and the streamed Message, RunSteps and Transcript
 // calls are sent once.
 //
-// Because a transport error can mean a request the server already
-// processed but whose response was lost, an automatically-retried create
-// or charge can execute twice — pass an IdempotencyKey on those calls
-// (e.g. CreateOptions.IdempotencyKey) so the server collapses the retry.
+// A transport error can mean that the server did the work and only its
+// answer was lost. So a create is sent again only with an IdempotencyKey
+// (CreateOptions.IdempotencyKey, for one), under which the server does the
+// work once. Without a key it is sent once: after a transport error, look
+// whether it is there before you create it again.
 //
 // Webhook signature verification is in [VerifyWebhookSignature].
 //

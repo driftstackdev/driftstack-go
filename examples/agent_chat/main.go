@@ -20,7 +20,7 @@
 // Optional:
 //
 //	DRIFTSTACK_BYOK_ANTHROPIC_API_KEY=sk-ant-...  run the AI on your own Anthropic key
-//	DRIFTSTACK_TASK='Open https://example.com and tell me the main heading.'
+//	DRIFTSTACK_TASK='Open https://driftstack.io/examples/shop/ and tell me the main heading.'
 //	DRIFTSTACK_APPROVE_ACTIONS=yes                approve a purchase / payment /
 //	                                              account deletion the agent stops on
 //
@@ -42,7 +42,7 @@ import (
 	driftstack "github.com/driftstackdev/driftstack-go"
 )
 
-const defaultTask = "Open https://example.com and tell me the main heading on the page."
+const defaultTask = "Open https://driftstack.io/examples/shop/ and tell me the main heading on the page."
 
 func main() {
 	os.Exit(run())

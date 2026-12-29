@@ -13,7 +13,7 @@
 //
 // Optional:
 //
-//	AGENT_TASK='Open https://example.com/ and tell me the main heading.'
+//	AGENT_TASK='Open https://driftstack.io/examples/shop/ and tell me the main heading.'
 package main
 
 import (
@@ -136,7 +136,7 @@ func run() int {
 	}
 	task := os.Getenv("AGENT_TASK")
 	if task == "" {
-		task = "Open https://example.com/ and tell me the main heading."
+		task = "Open https://driftstack.io/examples/shop/ and tell me the main heading."
 	}
 
 	ctx := context.Background()

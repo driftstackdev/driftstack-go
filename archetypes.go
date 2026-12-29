@@ -28,6 +28,10 @@ type PublicArchetype struct {
 	// server and on an "other" entry.
 	BrowserVersion string `json:"browser_version,omitempty"`
 	Status         string `json:"status"`
+	// DeviceKind — the kind of device the entry is: "iphone", "ipad", "mac" or
+	// "other". An open string: treat a value you do not know as a device you
+	// cannot show. Empty from older servers, where every device is an iPhone.
+	DeviceKind string `json:"device_kind,omitempty"`
 	// Deprecated: there is no default device; IsDefault is false on every entry.
 	IsDefault bool `json:"is_default"`
 	// Served says whether a new profile or session naming this device can be

@@ -1,7 +1,9 @@
 package driftstack
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/url"
 )
 
@@ -251,10 +253,13 @@ type AccountProxyList struct {
 // Renamed 2026-09-21 from "node_busy" / "node_error" / "no_node" (merged into
 // "check_unavailable") and "unresolvable" (renamed "config_unresolvable").
 type AccountProxyTestResult struct {
-	Ok        bool   `json:"ok"`
-	LatencyMs int    `json:"latency_ms,omitempty"`
-	Reason    string `json:"reason,omitempty"`
-	NotRun    string `json:"not_run,omitempty"`
+	Ok bool `json:"ok"`
+	// LatencyMs is 0 both for a 0 ms reading and when none was taken;
+	// check LatencyMeasured to tell them apart.
+	LatencyMs       int    `json:"latency_ms,omitempty"`
+	LatencyMeasured bool   `json:"-"`
+	Reason          string `json:"reason,omitempty"`
+	NotRun          string `json:"not_run,omitempty"`
 	// InconclusiveKind is set only when Driftstack's own SOCKS5 quick
 	// check reached no result at all (a launch is never refused for it):
 	// "no_answer" (nothing came back from the proxy's address; Reason says what
@@ -307,6 +312,50 @@ type AccountProxyTestResult struct {
 	// ExitObserved is the exit seen behind a VPN row, when one was
 	// observed; nil otherwise.
 	ExitObserved *AccountProxyExitObserved `json:"exit_observed,omitempty"`
+	// Proxy readings as they stand after this check; nil means not measured,
+	// never false, and each is dated by its *At stamp rather than the reply.
+	QuicMeasured   *string `json:"quic_measured,omitempty"`
+	QuicMeasuredAt *string `json:"quic_measured_at,omitempty"`
+	QuicProbe      *bool   `json:"quic_probe,omitempty"`
+	QuicProbeAt    *string `json:"quic_probe_at,omitempty"`
+	UDPProbe       *bool   `json:"udp_probe,omitempty"`
+	UDPProbeAt     *string `json:"udp_probe_at,omitempty"`
+	// Full-check measurements taken by this check itself; nil means not
+	// measured, never false.
+	Reachable        *bool   `json:"reachable,omitempty"`
+	AuthOk           *bool   `json:"auth_ok,omitempty"`
+	CanRoute         *bool   `json:"can_route,omitempty"`
+	UDPAssociate     *bool   `json:"udp_associate,omitempty"`
+	H2Ok             *bool   `json:"h2_ok,omitempty"`
+	QuicOk           *bool   `json:"quic_ok,omitempty"`
+	H3DecisionOk     *bool   `json:"h3_decision_ok,omitempty"`
+	UDPDetail        *string `json:"udp_detail,omitempty"`
+	QuicDetail       *string `json:"quic_detail,omitempty"`
+	H3DecisionDetail *string `json:"h3_decision_detail,omitempty"`
+	ExitIP           *string `json:"exit_ip,omitempty"`
+}
+
+// UnmarshalJSON sets LatencyMeasured only when latency_ms is a JSON number,
+// so an omitted or null latency_ms is never mistaken for 0 ms.
+func (r *AccountProxyTestResult) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plainAccountProxyTestResult AccountProxyTestResult
+	var decoded struct {
+		plainAccountProxyTestResult
+		LatencyMs *int `json:"latency_ms"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	out := AccountProxyTestResult(decoded.plainAccountProxyTestResult)
+	if decoded.LatencyMs != nil {
+		out.LatencyMs = *decoded.LatencyMs
+		out.LatencyMeasured = true
+	}
+	*r = out
+	return nil
 }
 
 // AccountProxyOsFingerprint is Driftstack's passive TCP-stack

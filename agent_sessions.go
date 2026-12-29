@@ -211,6 +211,13 @@ type AgentSession struct {
 	// client.Archetypes), fixed for the session's lifetime. Nil on a session
 	// created before the server recorded it, and from older servers.
 	Archetype *string `json:"archetype,omitempty"`
+	// DeviceKind — the kind of device Archetype is: "iphone", "ipad", "mac" or
+	// "other". An open string: treat a value you do not know as a device you
+	// cannot show. Empty from older servers, where every device is an iPhone.
+	DeviceKind string `json:"device_kind,omitempty"`
+	// EndCustomerCode — the partner's own code for its customer, only on a
+	// session started with one.
+	EndCustomerCode string `json:"end_customer_code,omitempty"`
 	// ArchetypeSource — where that device came from: "explicit" (the create's
 	// Archetype), "profile" (the profile it runs) or "random" (the create named
 	// neither, so the session runs as a fresh visitor on a random current
@@ -391,7 +398,8 @@ type CreateAgentSessionRequest struct {
 	// Model is the Claude model named for the session. Empty string omits the
 	// field: the session's model then reads "claude-sonnet-5-5" and the server
 	// applies the account's standard model (see the create request).
-	// Valid: "claude-sonnet-5-5" | "claude-haiku-5-5" | "claude-fable-5-1" |
+	// Valid: "claude-sonnet-5-5" | "claude-haiku-5-5" | "claude-sonnet-5-6" |
+	// "claude-opus-5-6" | "claude-fable-5-2" | "claude-fable-5-1" |
 	// "claude-opus-5-5" | "claude-opus-5" | "claude-sonnet-5" |
 	// "claude-opus-4-8" | "claude-opus-4-7" | "claude-sonnet-4-6" |
 	// "claude-haiku-4-5". Opus models and Claude Fable
@@ -1349,6 +1357,7 @@ func (r *AgentSessionsResource) Message(ctx context.Context, agentSessionID, use
 	}
 	if opts != nil && opts.Timeout > 0 {
 		req.streamTimeout = opts.Timeout
+		req.streamTimeoutGiven = true
 	}
 	if opts != nil {
 		headers := map[string]string{}
@@ -1441,6 +1450,7 @@ func (r *AgentSessionsResource) RunSteps(ctx context.Context, agentSessionID str
 	if opts != nil {
 		if opts.Timeout > 0 {
 			req.streamTimeout = opts.Timeout
+			req.streamTimeoutGiven = true
 		}
 		if opts.IdempotencyKey != "" {
 			req.headers = map[string]string{"Idempotency-Key": opts.IdempotencyKey}
@@ -1609,11 +1619,13 @@ var transcriptHandoffWait = func(ctx context.Context, d time.Duration) error {
 // history at the same moment (16 per server); wait RetryAfterSeconds and call again.
 func (r *AgentSessionsResource) Transcript(ctx context.Context, agentSessionID string, opts *TranscriptOptions, fn func(AgentTranscriptEvent) (bool, error)) error {
 	timeout := AgentMessageStreamTimeout
+	given := false
 	var last *int
 	reconnect := true
 	if opts != nil {
 		if opts.Timeout > 0 {
 			timeout = opts.Timeout
+			given = true
 		}
 		last = opts.LastEventID
 		reconnect = !opts.DisableShutdownReconnect
@@ -1622,7 +1634,7 @@ func (r *AgentSessionsResource) Transcript(ctx context.Context, agentSessionID s
 	reconnects := 0
 	for {
 		handedOver := false
-		err := r.transcriptOnce(ctx, agentSessionID, last, time.Until(deadline), &handedOver,
+		err := r.transcriptOnce(ctx, agentSessionID, last, time.Until(deadline), given, &handedOver,
 			func(e AgentTranscriptEvent) (bool, error) {
 				index := e.Index
 				last = &index
@@ -1656,7 +1668,7 @@ func (r *AgentSessionsResource) Transcript(ctx context.Context, agentSessionID s
 
 // transcriptOnce is one connection of Transcript. handedOver is set when the
 // server closed it with transcript.error code "shutdown".
-func (r *AgentSessionsResource) transcriptOnce(ctx context.Context, agentSessionID string, lastEventID *int, timeout time.Duration, handedOver *bool, fn func(AgentTranscriptEvent) (bool, error)) error {
+func (r *AgentSessionsResource) transcriptOnce(ctx context.Context, agentSessionID string, lastEventID *int, timeout time.Duration, timeoutGiven bool, handedOver *bool, fn func(AgentTranscriptEvent) (bool, error)) error {
 	req := requestOptions{
 		method:        "GET",
 		path:          "/v1/agent-sessions/" + url.PathEscape(agentSessionID) + "/transcript",
@@ -1685,6 +1697,7 @@ func (r *AgentSessionsResource) transcriptOnce(ctx context.Context, agentSession
 		},
 	}
 	req.streamTimeout = timeout
+	req.streamTimeoutGiven = timeoutGiven
 	if lastEventID != nil {
 		req.headers = map[string]string{"Last-Event-ID": strconv.Itoa(*lastEventID)}
 	}
@@ -1865,6 +1878,10 @@ type ResumeAgentSessionRequest struct {
 type ResumeAgentSessionResponse struct {
 	Status    string `json:"status"`
 	SessionID string `json:"session_id"`
+	// DeviceAnswer is what the session answered within a few seconds: "resumed"
+	// (it carries on), "refused" (ChallengeID is not the check it is paused on)
+	// or "none" (no answer in time). Empty from an older server.
+	DeviceAnswer string `json:"device_answer,omitempty"`
 }
 
 // Resume resumes an agent session that paused on a detected bot check (a
@@ -1915,9 +1932,10 @@ type ReopenOptions struct {
 // to send neither header.
 //
 // Errors: 409 *ConflictError with Problem["code"] "session_not_ended" (still
-// running) or "reopen_configuration_unavailable" (it ran without a proxy of
+// running), "reopen_configuration_unavailable" (it ran without a proxy of
 // yours, its profile was deleted, or a device or model it used is no longer
-// offered), 410 *SessionDestroyedError with Problem["code"] ==
+// offered) or "reopen_planner_unavailable" (the AI model it was planned with is
+// not available now), 410 *SessionDestroyedError with Problem["code"] ==
 // "reopen_window_passed" (it ended more than 7 days ago), 404 *NotFoundError
 // (unknown, or not yours), and the create's own: 429 *ConcurrencyLimitError,
 // 429 *QuotaExceededError ("trial_session_time_used"), 402, 403, 422, and 503

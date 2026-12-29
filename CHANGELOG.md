@@ -6,6 +6,49 @@ follows [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **`CreateProfileRequest.ProxyChoice`.** Set it to `"later"` to make a profile without a proxy on purpose and
+  choose one before its first launch; else set `DefaultProxyID`. Where the server asks for that choice and gets
+  neither, `Profiles.Create` returns a 422 `*ProxyRequiredError` with `Code` `"proxy_choice_required"` and
+  nothing is created.
+- **Three more agent-session models: `"claude-sonnet-5-6"`, `"claude-opus-5-6"` and
+  `"claude-fable-5-2"`** (Claude Sonnet 5.6, Opus 5.6 and Fable 5.2). Opus 5.6 and Fable 5.2 run
+  only on your own Anthropic key. The default model does not change.
+- `AgentSessions.Resume` also returns `DeviceAnswer`: `resumed`, `refused` (the challenge id is not the check
+  the session is paused on) or `none` (no answer within a few seconds).
+- `AccountProxyTestResult` (`Egress.TestProxy`) adds `LatencyMeasured` (true only when the answer
+  carried a `latency_ms` number, including `0`, so an omitted or null timing is not mistaken for
+  0 ms; `LatencyMs` stays an `int`) and pointer fields for the proxy's readings (`QuicMeasured`,
+  `QuicMeasuredAt`, `QuicProbe`, `QuicProbeAt`, `UDPProbe`, `UDPProbeAt` — each dated by its
+  `*At` timestamp) and the full check's own measurements (`Reachable`, `AuthOk`, `CanRoute`,
+  `UDPAssociate`, `H2Ok`, `QuicOk`, `H3DecisionOk`, `UDPDetail`, `QuicDetail`,
+  `H3DecisionDetail`, `ExitIP`). `nil` means not measured, never false.
+- `TrimProfileResponse.Blocked` (json `blocked`, omitted when false): on an `"unavailable"` answer
+  from `Profiles.Trim`, `true` means the server refused to run the trim (for example, the profile
+  is in use, its device is unreachable, or another trim is running) and nothing was cleared — read
+  `Reason` and try again later. `false` beside `"unavailable"` means there was nothing to clear
+  (an older server never sends `blocked`, so `false` is not a guarantee).
+
+### Fixed
+
+- **A long wait ends with the server's own answer.** When the server asked for a wait that would pass the time
+  limit of the call, the call ended as `context.DeadlineExceeded`. It now returns the last error at once, a
+  `*RateLimitError` or `*MaintenanceError` with its `RetryAfterSeconds`. A cancel of your own stays
+  `context.Canceled`.
+- **`Timeout` of one `Message`, `RunSteps` or `Transcript` call counts beside `WithHTTPClient` too.** It did
+  nothing there, so such a call could stay open without an end.
+- **A client of your own, given with `WithHTTPClient`, follows no redirects**, as the default one does not. Go
+  would have carried your AI key and the `Idempotency-Key` along to another host. A `CheckRedirect` of your own
+  still counts, and the client you pass is never changed: the SDK works on a copy.
+- **A key with a line end works.** `New` leaves out blanks and line ends around the API key, so a key
+  read from a file is sent as it should be. Before, every call failed with `invalid header field value`.
+- **A call that starts a browser may take 75 seconds.** `Sessions.Create`, `AgentSessions.Create`,
+  `AgentSessions.Reopen` and `Profiles.Launch` were given up after 30 seconds, but the API can take
+  longer to start a browser. The call then failed with `context deadline exceeded`, and the session
+  could start all the same. Every other call keeps its 30 seconds, and a `WithTimeout` you set holds
+  for these four too. The TypeScript and Python SDKs do the same.
+
 ## [0.9.0] - 2026-12-22
 
 v0.9.0 removes no exported name. One call does less by default: `Egress.DeleteProxy`

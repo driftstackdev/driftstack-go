@@ -16,8 +16,11 @@ iPhone Safari browser automation, called from Go. Single-package, zero non-stdli
 ## Install
 
 ```bash
+go mod init example.com/first
 go get github.com/driftstackdev/driftstack-go@latest
 ```
+
+The first line is for an empty folder. If yours already has a `go.mod`, leave it out.
 
 Requires Go 1.22+ (the module's `go.mod` declares `go 1.22`; uses `errors.As`, `context.Cancel*`, and the `slices` package).
 
@@ -41,6 +44,7 @@ package main
 
 import (
     "context"
+    "fmt"
     "log"
     "time"
 
@@ -48,6 +52,13 @@ import (
 )
 
 func main() {
+    // log.Fatal never runs a defer, so the work and the close are in drive.
+    if err := drive(); err != nil {
+        log.Fatal(err)
+    }
+}
+
+func drive() error {
     client := driftstack.New("ds_live_…")
     defer client.Close()
 
@@ -57,7 +68,7 @@ func main() {
         ProxyID: "<proxy id>",
     }, nil)
     if err != nil {
-        log.Fatal(err)
+        return err
     }
     defer client.AgentSessions.Close(context.Background(), agent.ID)
 
@@ -66,14 +77,14 @@ func main() {
     for i := 0; i < 60; i++ {
         s, err := client.AgentSessions.Get(ctx, agent.ID)
         if err != nil {
-            log.Fatal(err)
+            return err
         }
         if s.Status == "closed" {
             reason := "unknown"
             if s.ClosedReason != nil {
                 reason = *s.ClosedReason
             }
-            log.Fatal("The session did not start: " + reason)
+            return fmt.Errorf("the session did not start: %s", reason)
         }
         if s.IsReady() {
             break
@@ -84,9 +95,10 @@ func main() {
         "Open https://example.com and tell me the page title.",
         &driftstack.MessageOptions{IdempotencyKey: "quickstart-" + time.Now().Format(time.RFC3339Nano)})
     if err != nil {
-        log.Fatal(err)
+        return err
     }
     log.Printf("%s: %s", reply.Kind, reply.Answer)
+    return nil
 }
 ```
 
@@ -199,7 +211,7 @@ client := driftstack.New(
 )
 
 // Disable entirely:
-client := driftstack.New("…", driftstack.WithRetry(driftstack.RetryConfig{Disabled: true}))
+client = driftstack.New("…", driftstack.WithRetry(driftstack.RetryConfig{Disabled: true}))
 ```
 
 `context.Cancel` aborts the retry loop between attempts; the in-flight request is cancelled by the inner `http.NewRequestWithContext` chain.
@@ -236,7 +248,7 @@ defer client.AgentSessions.Close(ctx, session.ID)
 // Poll Get until session.IsReady() before sending (Status is "active" from the start).
 
 resp, err := client.AgentSessions.Message(ctx, session.ID,
-    "Open https://example.com and tell me the main heading.",
+    "Open https://driftstack.io/examples/shop/ and tell me the main heading.",
     &driftstack.MessageOptions{
         IdempotencyKey: newKey(),
         OnStep: func(step driftstack.AgentStepEvent) { // live progress
@@ -354,7 +366,7 @@ A complete stdlib-only receiver lives in [`examples/webhook_receiver`](examples/
 - [`profile_management`](examples/profile_management/main.go) — persistent profiles: create, update, clone, iterate, delete.
 - [`pagination`](examples/pagination/main.go) — cursor pagination over list endpoints.
 - [`egress_flow`](examples/egress_flow/main.go) — save a SOCKS5 proxy, bind it to a profile, delete it only once no profile uses it. A proxy is chosen when a session is created, never attached to a running one.
-- [`egress_openvpn`](examples/egress_openvpn/main.go) — OpenVPN egress variant. **It cannot run today:** a new OpenVPN or WireGuard proxy is refused at save with a 409 `*ConflictError` (`Problem["code"] == "vpn_egress_not_available_yet"`), a session through one saved earlier gets the same 409, and its attach step is retired (410). Use a SOCKS5 or HTTP proxy, set as `ProxyID` at create.
+- [`egress_openvpn`](examples/egress_openvpn/main.go) — save your `.ovpn` file as a proxy and start a session through it. While no machine takes a VPN, the save is refused with a 409 `*ConflictError` (`Problem["code"] == "vpn_egress_not_available_yet"`), and so is a session through a proxy saved earlier. Then use a SOCKS5 proxy, set as `ProxyID` at create.
 - [`error_handling`](examples/error_handling/main.go) — `errors.As` + `errors.Is` patterns and a custom retry loop.
 - [`webhook_receiver`](examples/webhook_receiver/main.go) — stdlib HTTP receiver verifying signatures + dispatching by event type.
 - [`goroutine_pool`](examples/goroutine_pool/main.go) — fan out N concurrent agent sessions with a worker pool, each through your saved proxy.
@@ -366,22 +378,26 @@ A complete stdlib-only receiver lives in [`examples/webhook_receiver`](examples/
 client := driftstack.New(
     apiKey,
     driftstack.WithBaseURL("https://api.driftstack.dev"),  // default
-    driftstack.WithTimeout(30 * time.Second),              // default
-    driftstack.WithRetry(driftstack.DefaultRetry()),
-    driftstack.WithHTTPClient(myCustomClient),             // BYO transport: an *http.Client
+    driftstack.WithRetry(driftstack.DefaultRetry()),       // default
+    // driftstack.WithTimeout(30 * time.Second),           // a limit of your own, for a start too (see below)
+    // driftstack.WithHTTPClient(myCustomClient),          // BYO transport: an *http.Client, with its own limits
 )
 ```
+
+Without `WithTimeout`, a call may take 30 seconds, and one that starts a browser 75:
+`Sessions.Create`, `AgentSessions.Create`, `AgentSessions.Reopen` and `Profiles.Launch`.
+A timeout you set holds for these four too, so keep it above 60 seconds when the same client
+starts browsers. The limit covers a call's retries too.
 
 ## Development
 
 ```bash
-cd packages/sdk-go
 go build ./...
 go test ./...
 go vet ./...
 ```
 
-The OpenAPI 3.1 spec produced by the server is at `packages/sdk-python/openapi.json`. Types in `types.go` are hand-maintained against it (oapi-codegen is not used: current versions don't support OpenAPI 3.1 nullable shorthand).
+The OpenAPI 3.1 spec produced by the server is at <https://api.driftstack.dev/openapi.json>. Types in `types.go` are hand-maintained against it (oapi-codegen is not used: current versions don't support OpenAPI 3.1 nullable shorthand).
 
 ## License
 

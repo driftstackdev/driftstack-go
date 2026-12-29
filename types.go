@@ -55,6 +55,8 @@ const (
 	TierTeamV3 AccountTier = "team_v3"
 	// TierScaleV3 is the Scale plan (not the deprecated TierScale).
 	TierScaleV3 AccountTier = "scale_v3"
+	// TierPlusV3 is the Plus plan. It is not sold yet.
+	TierPlusV3 AccountTier = "plus_v3"
 )
 
 // The tier names below belong to the single pricing ladder that ran until
@@ -231,6 +233,10 @@ type Session struct {
 	UpdatedAt              time.Time      `json:"updated_at"`
 	LastStateAt            *time.Time     `json:"last_state_at"`
 	DestroyedAt            *time.Time     `json:"destroyed_at"`
+	// DeviceKind — the kind of device Archetype is: "iphone", "ipad", "mac" or
+	// "other". An open string: treat a value you do not know as a device you
+	// cannot show. Empty from older servers, where every device is an iPhone.
+	DeviceKind string `json:"device_kind,omitempty"`
 	// ArchetypeSource — where Archetype came from: "explicit" (the create
 	// named it), "profile" (the launched profile's device) or "random" (the
 	// create named neither, so the session runs as a fresh visitor on a random
@@ -516,7 +522,8 @@ type ExtractRequest struct {
 type ExtractResponse struct {
 	// Extracted values keyed by each extraction's Name (heterogeneous:
 	// string | number | array per the extraction type — the page data).
-	Value map[string]any `json:"value"`
+	Value      map[string]any `json:"value"`
+	DurationMS int            `json:"duration_ms"`
 }
 
 type SearchRequest struct {
@@ -810,6 +817,10 @@ type Profile struct {
 	Description *string  `json:"description"`
 	Folder      *string  `json:"folder"`
 	Tags        []string `json:"tags"`
+	// DeviceKind — the kind of device Archetype is: "iphone", "ipad", "mac" or
+	// "other". An open string: treat a value you do not know as a device you
+	// cannot show. Empty from older servers, where every device is an iPhone.
+	DeviceKind string `json:"device_kind,omitempty"`
 	// Icon + Note — per-account UI metadata. Icon = short emoji
 	// (nil/empty = monogram); Note = short inline annotation.
 	Icon *string `json:"icon"`
@@ -888,6 +899,12 @@ type CreateProfileRequest struct {
 	// carry a session, is a 400 *BadRequestError. Empty sends nothing, and the
 	// profile starts "unset".
 	DefaultProxyID string `json:"default_proxy_id,omitempty"`
+	// ProxyChoice — "later" makes the profile without a proxy on purpose: it
+	// cannot launch until you choose one. Send this or DefaultProxyID; both
+	// together are a 400 *BadRequestError. Where the server asks for the choice
+	// and gets neither, nothing is created and the error is a 422
+	// *ProxyRequiredError with Code "proxy_choice_required".
+	ProxyChoice string `json:"proxy_choice,omitempty"`
 	// Geolocation / StopOnExitIPChange — launch settings that default onto a
 	// session created with this profile when the create omits them. Nil and
 	// false send nothing: the profile has no fixed location and does not stop

@@ -384,19 +384,24 @@ func (r *ProfilesResource) Import(ctx context.Context, body *ImportProfileReques
 //   - "ok"          → caches cleared; BytesReclaimed freed, SizeBytes is the new
 //     (smaller) sealed-store size persisted server-side.
 //   - "unavailable" → nothing to trim (fresh profile, or no machine free to run
-//     the trim). Reason is human-readable. Not an error.
+//     the trim). Reason is human-readable. Not an error. Blocked true: the
+//     server refused to run it and nothing was cleared; Reason says why, try
+//     again later. Blocked false: there was nothing to clear, but an older
+//     server never sends blocked, so false is no promise.
 //   - "timeout"     → the machine running the trim did not respond in time. Safe
 //     to retry.
 //   - "error"       → that machine reported a failure; the stored blob is
 //     untouched.
 //
 // SizeBytes / BytesReclaimed are present only on "ok"; Reason only on
-// "unavailable" / "error" — hence omitempty on all three.
+// "unavailable" / "error"; Blocked only on a refused "unavailable" — hence
+// omitempty on all four.
 type TrimProfileResponse struct {
 	Status         string `json:"status"`
 	SizeBytes      int64  `json:"size_bytes,omitempty"`
 	BytesReclaimed int64  `json:"bytes_reclaimed,omitempty"`
 	Reason         string `json:"reason,omitempty"`
+	Blocked        bool   `json:"blocked,omitempty"`
 }
 
 // Trim — "Clear cache, keep logins". Reclaims a profile's

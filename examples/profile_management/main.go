@@ -5,7 +5,11 @@
 //
 // Run:
 //
-//	DRIFTSTACK_API_KEY=ds_live_… go run ./examples/profile_management
+//	DRIFTSTACK_API_KEY=ds_live_… DRIFTSTACK_PROXY_ID=<proxy id> go run ./examples/profile_management
+//
+// The profile is made with one of your saved proxies, so its sessions go out
+// through it. List their ids with GET /v1/account/me/proxies, using a key with
+// the account_owner scope.
 package main
 
 import (
@@ -20,8 +24,9 @@ import (
 
 func main() {
 	apiKey := os.Getenv("DRIFTSTACK_API_KEY")
-	if apiKey == "" {
-		log.Fatal("DRIFTSTACK_API_KEY environment variable is required")
+	proxyID := os.Getenv("DRIFTSTACK_PROXY_ID")
+	if apiKey == "" || proxyID == "" {
+		log.Fatal("DRIFTSTACK_API_KEY and DRIFTSTACK_PROXY_ID environment variables are required")
 	}
 
 	opts := []driftstack.Option{}
@@ -36,7 +41,8 @@ func main() {
 	// 1. Create a fresh profile.
 	fmt.Println("creating profile…")
 	created, err := client.Profiles.Create(ctx, &driftstack.CreateProfileRequest{
-		Name: fmt.Sprintf("demo-%d", time.Now().Unix()),
+		Name:           fmt.Sprintf("demo-%d", time.Now().Unix()),
+		DefaultProxyID: proxyID,
 	})
 	if err != nil {
 		log.Fatalf("create: %v", err)

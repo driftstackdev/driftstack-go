@@ -159,7 +159,7 @@ type ForbiddenError struct{ apiError }
 
 func (e *ForbiddenError) Is(target error) bool { return target == ErrForbidden || target == ErrAuth }
 
-// RequiresOwnKey reports whether an Opus-class model (or Claude Fable 5.1) was
+// RequiresOwnKey reports whether an Opus-class model (or a Claude Fable one) was
 // refused because it runs only on your own Anthropic key and the session or
 // turn would have run on Driftstack's included AI. Add a key (stored, or
 // ByokAPIKey on the call) or pick another model. False for every other 403.
@@ -488,6 +488,9 @@ func (e *ProxyValidationFailedError) Is(target error) bool {
 // one saved on their own account) and create it again. Code is
 // "proxy_required"; the message is a sentence you can show your user. Not
 // retryable as-is.
+//
+// Code "proxy_choice_required" comes from Profiles.Create: the new profile
+// named no DefaultProxyID and did not say ProxyChoice "later".
 type ProxyRequiredError struct {
 	apiError
 	Code string

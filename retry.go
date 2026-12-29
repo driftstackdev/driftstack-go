@@ -44,7 +44,10 @@ func DefaultRetry() RetryConfig {
 // is honoured the same way; see retryAfterFromErr.
 //
 // ctx cancellation aborts the retry loop between attempts —
-// long-running attempts are cancelled by the inner fn.
+// long-running attempts are cancelled by the inner fn. A wait that would
+// pass ctx's deadline is not begun: no attempt could follow it, so the last
+// error is returned at once — the server's own answer, with the wait it asked
+// for, not context.DeadlineExceeded. (Transcript keeps the same rule.)
 func withRetry(ctx context.Context, cfg RetryConfig, fn func() error) error {
 	if cfg.Disabled {
 		return fn()
@@ -67,7 +70,15 @@ func withRetry(ctx context.Context, cfg RetryConfig, fn func() error) error {
 			return err
 		}
 
+		// The deadline, or the caller's cancel, came during the attempt itself.
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+
 		sleep := nextDelay(cfg, bm, attempt, retryAfterFromErr(err))
+		if deadline, ok := ctx.Deadline(); ok && !time.Now().Add(sleep).Before(deadline) {
+			return err
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

@@ -6,7 +6,9 @@
 //
 //	DRIFTSTACK_WEBHOOK_SECRET=whsec_… go run ./examples/webhook_receiver
 //
-// Then point a Driftstack webhook at http://localhost:4242/webhook.
+// Then point a Driftstack webhook at a public https address that leads to
+// this port (4242), path /webhook. An http or localhost address is refused;
+// a tunnel gives you a public one for a first try.
 package main
 
 import (
@@ -57,7 +59,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		log.Printf("event %s (no typed handler)", evt.Type)
 	}
 
-	// 2xx confirms receipt. Driftstack expects this within 30s.
+	// 2xx confirms receipt. Driftstack waits 10 seconds for it.
 	w.WriteHeader(http.StatusNoContent)
 }
 
